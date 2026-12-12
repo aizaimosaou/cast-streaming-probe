@@ -1,0 +1,10 @@
+is_debug = false
+is_component_build = false
+enable_rust = false
+use_perfetto = false
+use_glib = false
+have_ffmpeg = false
+have_libsdl2 = false
+have_libopus = false
+have_libvpx = false
+have_libaom = false

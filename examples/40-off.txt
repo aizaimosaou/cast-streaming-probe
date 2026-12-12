@@ -1,0 +1,15 @@
+start run=1 delay_ms=40 adaptive=false development_root=true sr=off sr_interval_ms=500
+device_auth result=ok trust=developer policy=unrestricted hash=sha256 chain=3
+auth verified=true
+connected device_auth=ok policy=audio_only
+receiver_volume level=1 muted=0 low=0
+receiver_status request_id=1
+app_launched app_id=85CDB22F session_id_present=1 transport_id_present=1
+offer_target targetDelay=40
+offer_verified pure_audio=1 audio_streams=1 video_streams=0
+offer_extension requested=0 emitted=0 rtpExtensions_present=0 adaptive_playout_delay=0
+answer send_indexes=0 constraints_audio_maxDelay=missing rtpExtensions_present=missing adaptive_playout_delay=missing
+source packets=600 rtp_step=960 first_rtp=0 last_rtp=575040
+media_rtcp checkpoint_reports=0 delay_first_ms=-1 delay_last_ms=-1 delay_min_ms=-1 delay_max_ms=-1 retransmits=0 rtt_available=0 rtt_samples=0 rtt_us=0
+heartbeat pongs=6
+result failed stage=media: drain timeout
