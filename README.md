@@ -1,0 +1,85 @@
+# Cast Streaming Probe (HomeMaxProbe)
+
+Experimental audio-only Cast Streaming sender for checking a speaker you own. The probe asks for a target playout delay and records what the receiver reports over RTCP. **It cannot measure when sound reaches your ear.** A successful protocol run still needs a listening check.
+
+This is an independent pure-Go implementation with zero third-party Go modules (`CGO_ENABLED=0`), tested here on Linux amd64 and Windows x64. macOS is untested. It uses neither a browser nor a Web Audio receiver. The optional Windows x64 release build is standalone (unsigned; no WSL, administrator privileges, Go installation or external codecs needed). Review the source and build it yourself if you prefer.
+
+## Which path should I use?
+
+- **Speaker owners** can start with the Windows steps below. The default double-click behavior is unchanged from the earlier Home Max utility. The SR switches require this version.
+- **Developers** can build this same program from source and compare [no SR, initial SR and periodic SR](docs/measurement.md). See [observations and seven reports](examples/results.md), [clock mapping](docs/clock-synchronization.md), [protocol and fixture](docs/protocol.md) and [OwnTone integration notes](docs/owntone-integration.md).
+
+On an Open Screen software receiver at 100 ms, the initial SR alone was enough to complete a 12-second run. With SRs off, the receiver logged packet drops before the first SR. We have no hardware timing measurements.
+
+## First run
+
+1. Put the PC and speaker on the same trusted LAN. Use an idle, ungrouped speaker. **Lower its volume before starting.** The probe launches a Cast app, which can interrupt playback. It sends no volume or firmware changes.
+2. Extract the Windows release into a writable folder. Double-click `HomeMaxProbe.exe`, enter the speaker's private IPv4 address and press Enter. A blank input cancels.
+3. Listen for ten short tones over about 12 seconds at the 400 ms baseline. Note missing tones, stutter or silence. No microphone is needed. The console shows the report filename.
+
+The tool accepts private IPv4 or loopback addresses, uses TCP 8009 by default and sends UDP to the negotiated port on that same IP. It does not discover devices, contact a telemetry service or upload reports. The receiver itself may use its normal online services. Keep the report local until reviewed.
+
+## PowerShell
+
+Replace the example IP. Use a new report name each time. Without `-evidence`, output goes to the console only.
+
+```powershell
+.\HomeMaxProbe.exe -ip 192.168.1.50 -delay 400 -evidence baseline.evidence
+.\HomeMaxProbe.exe -ip 192.168.1.50 -matrix -evidence matrix.evidence
+.\HomeMaxProbe.exe -ip 192.168.1.50 -delay 40 -request-adaptive-ext -evidence adaptive40.evidence
+```
+
+Run the matrix only after the baseline succeeds. It launches separate sessions at 400, 200, 100, 60, 40, 20 and 100 ms, stopping at the first failure. Allow about two minutes. The last command requests the optional adaptive extension for comparison with the unmodified 40 ms offer. It does not change the target during playback.
+
+On Linux or macOS, run the same flags with `./HomeMaxProbe` instead of `.\HomeMaxProbe.exe`.
+
+## Reading results
+
+- `result ok` means the sender completed the protocol check and received heartbeat replies. Check `send_complete`, `media_rtcp` and whether you actually heard the tones.
+- `delay_min_ms` and `delay_max_ms` are receiver checkpoint reports. RTT is a network statistic. Retransmissions are not a loss rate. Neither an ANSWER nor matching RTCP feedback proves a particular acoustic delay.
+- An absent extension in an ANSWER cannot identify the device's internal policy. A failure at `device_auth`, CONNECT or LAUNCH is not proof that a delay was rejected. There is no fallback to the video app.
+- Exit codes are 0 for success, 1 for a failed session or timeout, and 2 for invalid arguments or an unavailable output file. The overall limit is 30 seconds per session. A failed matrix can contain earlier successful runs.
+
+If sharing results, include OS, CPU architecture, firmware version, whether playback was audible and any dropouts. Review only the .evidence file for sharing. It omits the target IP, session IDs, certificates and encryption keys. Do not share full terminal captures or private keys.
+
+## Build from source
+
+The source archive includes all Go source files, unit tests, both public trust anchors and the encoded pulse sequence. No third-party Go modules are required.
+
+On Linux or macOS (Go 1.22+):
+
+```sh
+CGO_ENABLED=0 go test ./...
+CGO_ENABLED=0 go vet ./...
+CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o HomeMaxProbe .
+```
+
+On Windows (PowerShell, Go 1.22+):
+
+```powershell
+$env:CGO_ENABLED = "0"
+$env:GOOS = "windows"
+$env:GOARCH = "amd64"
+go test ./...
+go vet ./...
+go build -buildvcs=false -trimpath -ldflags="-s -w" -o HomeMaxProbe.exe .
+Get-FileHash .\HomeMaxProbe.exe -Algorithm SHA256
+```
+
+The supplied binary was cross-compiled with Go 1.27.5 on Linux amd64. For a byte comparison use that toolchain and an unchanged source archive without Git metadata. SHA-256 checks detect mismatches, not publisher identity.
+
+## Implementation and limits
+
+Cast app `85CDB22F`, one stereo Opus stream at 48 kHz, 20 ms frames, 960 RTP ticks per frame. By default the sender transmits an initial RTCP Sender Report before the first Opus frame and periodic Sender Reports every 500 ms so the receiver can map NTP-to-RTP timestamps, and parses Cast RTCP feedback (`CAST` / `CST2`) to log the receiver's reported `playout_delay`. The embedded file holds 600 raw packets, each prefixed with its little-endian 16-bit length. It was made offline using libopus and contains ten short 2 kHz pulses. No microphone, audio capture or speaker pairing is involved.
+
+Cast uses a temporary TLS certificate. The probe uses Cast DeviceAuth instead of ordinary web hostname verification. Before CONNECT it requests SHA-256 in the challenge and verifies the certificate chain, nonce, validity and RSASSA-PKCS1-v1.5 signature (SHA-256 or legacy SHA-1, matching Open Screen's default policy) binding the nonce and TLS leaf. This experimental implementation does not check Cast revocation lists or implement all Open Screen compatibility paths. Use only on a trusted network. The optional `-dev-root` replaces production roots with a supplied public PEM for a controlled software receiver. Never use that option for a real speaker or load a root supplied by a stranger.
+
+Protocol reference and embedded public roots: [Open Screen dd57df50](https://chromium.googlesource.com/openscreen/+/dd57df508f463f65df35ee297564707969e1e789/cast/common/certificate/) (cast_root_ca_cert_der-inc.h and eureka_root_ca_der-inc.h). See LICENSE.OpenScreen and LICENSE.Go for third-party notices. This project is not affiliated with Google.
+
+Verified against an Open Screen software receiver. Physical Home Max compatibility, firmware-specific behavior and acoustic latency remain unverified.
+
+
+
+## Licensing and provenance
+
+Original contributions are available under the [MIT License](LICENSE). Keep [Go](LICENSE.Go) and [Open Screen](LICENSE.OpenScreen) notices with distributions. The public roots retain their upstream terms. No OwnTone code or libopus executable is bundled. The implementation and documentation were developed with AI assistance. Review before integrating.

@@ -1,0 +1,11 @@
+*.exe
+*.evidence
+*.log
+*.key
+*.pem
+*.crt
+*.zip
+
+/HomeMaxProbe
+/home-max-probe
+/pulse-check/

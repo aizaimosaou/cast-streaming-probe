@@ -1,0 +1,546 @@
+package main
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/binary"
+	"errors"
+	"net"
+	"sync"
+	"time"
+)
+
+const (
+	mediaPayloadType   = 96
+	mediaMarkerBit     = 0x80
+	mediaRTPStep       = 960
+	mediaFrameInterval = 20 * time.Millisecond
+
+	mediaDrainTimeout   = 10 * time.Second
+	mediaMinRTT         = 75 * time.Microsecond
+	mediaNTPUnixOffset  = 2208988800
+	mediaRTPHeaderSize  = 19
+	mediaAllPacketsLost = 0xffff
+)
+
+var (
+	mediaErrInvalid = errors.New("media: invalid argument")
+	mediaErrWrite   = errors.New("media: write failed")
+	mediaErrRead    = errors.New("media: read failed")
+	mediaErrDrain   = errors.New("media: drain timeout")
+)
+
+type mediaState struct {
+	mu              sync.Mutex
+	lastEnqueued    int64
+	checkpoint      int64
+	haveCheckpoint  bool
+	checkpointCount int
+	delayFirst      int
+	delayLast       int
+	delayMin        int
+	delayMax        int
+	acked           map[int64]bool
+	lastSent        []time.Time
+	resend          []int64
+	resendPending   map[int64]bool
+	srTimes         map[uint32]time.Time
+	rtt             time.Duration
+	rttSamples      int
+	readErr         error
+}
+
+type mediaStreamer struct {
+	conn        *net.UDPConn
+	ssrc        uint32
+	seq         uint16
+	start       time.Time
+	encrypted   [][]byte
+	state       *mediaState
+	packetsSent int64
+	octetsSent  int64
+	retransmits int64
+}
+
+func stream(conn *net.UDPConn, ssrc, receiverSSRC uint32, key, iv []byte, frames [][]byte, delay int) error {
+	if conn == nil || len(key) != aes.BlockSize || len(iv) != aes.BlockSize || len(frames) == 0 {
+		return mediaErrInvalid
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return mediaErrInvalid
+	}
+
+	encrypted := make([][]byte, len(frames))
+	for i := range frames {
+		nonce := make([]byte, aes.BlockSize)
+		binary.BigEndian.PutUint32(nonce[8:], uint32(i))
+		for j := 0; j < aes.BlockSize; j++ {
+			nonce[j] ^= iv[j]
+		}
+		encrypted[i] = make([]byte, len(frames[i]))
+		cipher.NewCTR(block, nonce).XORKeyStream(encrypted[i], frames[i])
+	}
+
+	st := &mediaState{
+		lastEnqueued:  -1,
+		checkpoint:    -1,
+		delayFirst:    -1,
+		delayLast:     -1,
+		delayMin:      -1,
+		delayMax:      -1,
+		acked:         make(map[int64]bool),
+		lastSent:      make([]time.Time, len(frames)),
+		resendPending: make(map[int64]bool),
+		srTimes:       make(map[uint32]time.Time),
+	}
+	m := &mediaStreamer{
+		conn:      conn,
+		ssrc:      ssrc,
+		seq:       uint16(time.Now().UnixNano()),
+		encrypted: encrypted,
+		state:     st,
+	}
+
+	evidence("source", "packets=%d rtp_step=%d first_rtp=0 last_rtp=%d",
+		len(frames), mediaRTPStep, int64(len(frames)-1)*mediaRTPStep)
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		mediaReadLoop(conn, st, ssrc, receiverSSRC, delay, done)
+	}()
+
+	defer m.emitSummary()
+	defer func() {
+		close(done)
+		_ = conn.SetReadDeadline(time.Now())
+		wg.Wait()
+	}()
+
+	m.start = time.Now()
+	mediaReportInterval := time.Duration(*srInterval) * time.Millisecond
+	if *srMode == "on" {
+		if err := m.sendSR(m.start); err != nil {
+			return err
+		}
+	}
+	nextSR := m.start.Add(mediaReportInterval)
+
+	for i := range frames {
+		target := m.start.Add(time.Duration(i) * mediaFrameInterval)
+		if wait := time.Until(target); wait > 0 {
+			time.Sleep(wait)
+		}
+		now := time.Now()
+		if *srMode == "on" && !now.Before(nextSR) {
+			if err := m.sendSR(now); err != nil {
+				return err
+			}
+			for !nextSR.After(now) {
+				nextSR = nextSR.Add(mediaReportInterval)
+			}
+		}
+		if err := m.sendRTP(i, false); err != nil {
+			return err
+		}
+		if err := m.drainResends(); err != nil {
+			return err
+		}
+		if err := m.readFailure(); err != nil {
+			return err
+		}
+	}
+
+	drainStart := time.Now()
+	for {
+		if err := m.drainResends(); err != nil {
+			return err
+		}
+		if err := m.readFailure(); err != nil {
+			return err
+		}
+		st.mu.Lock()
+		ck := st.checkpoint
+		st.mu.Unlock()
+		if ck >= int64(len(frames)-1) {
+			break
+		}
+		if time.Since(drainStart) > mediaDrainTimeout {
+			return mediaErrDrain
+		}
+		now := time.Now()
+		if *srMode == "on" && !now.Before(nextSR) {
+			if err := m.sendSR(now); err != nil {
+				return err
+			}
+			for !nextSR.After(now) {
+				nextSR = nextSR.Add(mediaReportInterval)
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	st.mu.Lock()
+	ck := st.checkpoint
+	inflight := int64(len(frames)) - (ck + 1)
+	for f := ck + 1; f < int64(len(frames)); f++ {
+		if st.acked[f] {
+			inflight--
+		}
+	}
+	st.mu.Unlock()
+	if inflight < 0 {
+		inflight = 0
+	}
+	evidence("send_complete", "enqueued=%d in_flight=%d", len(frames), inflight)
+	return nil
+}
+
+func (m *mediaStreamer) write(packet []byte) error {
+	n, err := m.conn.Write(packet)
+	if err != nil || n != len(packet) {
+		return mediaErrWrite
+	}
+	return nil
+}
+
+func (m *mediaStreamer) sendSR(now time.Time) error {
+	ntp := mediaNTP(now)
+	m.state.mu.Lock()
+	m.state.srTimes[uint32(ntp>>16)] = now
+	m.state.mu.Unlock()
+	rtpTimestamp := uint32(uint64(now.Sub(m.start)) * 48000 / uint64(time.Second))
+	return m.write(mediaBuildSR(m.ssrc, ntp, rtpTimestamp,
+		uint32(m.packetsSent), uint32(m.octetsSent)))
+}
+
+func (m *mediaStreamer) sendRTP(frame int, retransmit bool) error {
+	if !retransmit {
+		m.state.mu.Lock()
+		m.state.lastEnqueued = int64(frame)
+		m.state.mu.Unlock()
+	}
+	packet := mediaBuildRTP(m.seq, m.ssrc, frame,
+		uint32(int64(frame)*mediaRTPStep), m.encrypted[frame])
+	m.seq++
+	if err := m.write(packet); err != nil {
+		return err
+	}
+	sent := time.Now()
+	m.state.mu.Lock()
+	m.state.lastSent[frame] = sent
+	m.state.mu.Unlock()
+	m.packetsSent++
+	m.octetsSent += int64(len(m.encrypted[frame]))
+	if retransmit {
+		m.retransmits++
+	}
+	return nil
+}
+
+func (m *mediaStreamer) drainResends() error {
+	m.state.mu.Lock()
+	req := m.state.resend
+	m.state.resend = nil
+	m.state.mu.Unlock()
+
+	for _, frame := range req {
+		m.state.mu.Lock()
+		ok := frame >= 0 && frame <= m.state.lastEnqueued &&
+			frame > m.state.checkpoint && !m.state.acked[frame]
+		if !ok {
+			m.state.resendPending[frame] = false
+			m.state.mu.Unlock()
+			continue
+		}
+		m.state.mu.Unlock()
+
+		if err := m.sendRTP(int(frame), true); err != nil {
+			return err
+		}
+
+		m.state.mu.Lock()
+		m.state.resendPending[frame] = false
+		m.state.mu.Unlock()
+	}
+	return nil
+}
+
+func (m *mediaStreamer) readFailure() error {
+	m.state.mu.Lock()
+	err := m.state.readErr
+	m.state.mu.Unlock()
+	return err
+}
+
+func (m *mediaStreamer) emitSummary() {
+	st := m.state
+	st.mu.Lock()
+	reports := st.checkpointCount
+	first, last := st.delayFirst, st.delayLast
+	minimum, maximum := st.delayMin, st.delayMax
+	samples := st.rttSamples
+	rtt := st.rtt
+	st.mu.Unlock()
+
+	available := 0
+	if samples > 0 {
+		available = 1
+	}
+	evidence("media_rtcp",
+		"checkpoint_reports=%d delay_first_ms=%d delay_last_ms=%d delay_min_ms=%d delay_max_ms=%d retransmits=%d rtt_available=%d rtt_samples=%d rtt_us=%d",
+		reports, first, last, minimum, maximum, m.retransmits, available, samples,
+		int64(rtt/time.Microsecond))
+}
+
+func mediaReadLoop(conn *net.UDPConn, st *mediaState, ssrc, receiverSSRC uint32, delay int, done <-chan struct{}) {
+	buf := make([]byte, 2048)
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+		n, err := conn.Read(buf)
+		if err != nil {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				continue
+			}
+			st.mu.Lock()
+			if st.readErr == nil {
+				st.readErr = mediaErrRead
+			}
+			st.mu.Unlock()
+			return
+		}
+		if n <= 0 {
+			continue
+		}
+		arrival := time.Now()
+		st.mu.Lock()
+		mediaParseCompound(st, buf[:n], arrival, ssrc, receiverSSRC, delay)
+		st.mu.Unlock()
+	}
+}
+
+func mediaParseCompound(st *mediaState, packet []byte, arrival time.Time, ssrc, receiverSSRC uint32, delay int) {
+	for len(packet) >= 4 {
+		if packet[0]>>6 != 2 {
+			return
+		}
+		padded := packet[0]&0x20 != 0
+		payloadType := packet[1]
+		switch payloadType {
+		case 200, 201, 202, 204, 206, 207:
+		default:
+			return
+		}
+		size := int(binary.BigEndian.Uint16(packet[2:4])) * 4
+		if len(packet) < 4+size {
+			return
+		}
+		body := packet[4 : 4+size]
+		if padded {
+			if len(body) == 0 {
+				return
+			}
+			padLen := int(body[len(body)-1])
+			if padLen == 0 || padLen > len(body) {
+				return
+			}
+			body = body[:len(body)-padLen]
+		}
+		switch payloadType {
+		case 201:
+			mediaParseReceiverReport(st, body, arrival, ssrc, receiverSSRC, delay)
+		case 206:
+			if packet[0]&0x1f == 15 {
+				mediaParseCastFeedback(st, body, arrival, ssrc, receiverSSRC)
+			}
+		}
+		packet = packet[4+size:]
+	}
+}
+
+func mediaParseReceiverReport(st *mediaState, body []byte, arrival time.Time, ssrc, receiverSSRC uint32, delay int) {
+	if len(body) < 4 || binary.BigEndian.Uint32(body[:4]) != receiverSSRC {
+		return
+	}
+	for off := 4; off+24 <= len(body); off += 24 {
+		if binary.BigEndian.Uint32(body[off:off+4]) != ssrc {
+			continue
+		}
+		lastReport := binary.BigEndian.Uint32(body[off+16 : off+20])
+		delayUnits := binary.BigEndian.Uint32(body[off+20 : off+24])
+		if lastReport == 0 {
+			continue
+		}
+		sent, ok := st.srTimes[lastReport]
+		if !ok {
+			continue
+		}
+		nonNetwork := time.Duration(uint64(delayUnits) * uint64(time.Second) / 65536)
+		measurement := arrival.Sub(sent) - nonNetwork
+		if measurement < mediaMinRTT {
+			measurement = mediaMinRTT
+		}
+		if delay > 0 {
+			limit := time.Duration(delay) * time.Millisecond
+			if measurement > limit {
+				measurement = limit
+			}
+		}
+		st.rtt = measurement
+		st.rttSamples++
+	}
+}
+
+func mediaParseCastFeedback(st *mediaState, body []byte, arrival time.Time, ssrc, receiverSSRC uint32) {
+	if len(body) < 16 {
+		return
+	}
+	if binary.BigEndian.Uint32(body[:4]) != receiverSSRC ||
+		binary.BigEndian.Uint32(body[4:8]) != ssrc ||
+		binary.BigEndian.Uint32(body[8:12]) != 0x43415354 {
+		return
+	}
+	if st.lastEnqueued < 0 {
+		return
+	}
+
+	checkpoint := mediaExpandLE(st.lastEnqueued, int64(body[12]))
+	if checkpoint < -1 {
+		return
+	}
+	if st.haveCheckpoint && checkpoint < st.checkpoint {
+		return
+	}
+
+	lossCount := int(body[13])
+	playoutDelay := int(binary.BigEndian.Uint16(body[14:16]))
+
+	if checkpoint > st.checkpoint {
+		st.checkpoint = checkpoint
+	}
+	st.haveCheckpoint = true
+	st.checkpointCount++
+	if st.delayFirst < 0 {
+		st.delayFirst = playoutDelay
+		st.delayMin = playoutDelay
+		st.delayMax = playoutDelay
+	} else {
+		if playoutDelay < st.delayMin {
+			st.delayMin = playoutDelay
+		}
+		if playoutDelay > st.delayMax {
+			st.delayMax = playoutDelay
+		}
+	}
+	st.delayLast = playoutDelay
+
+	fields := body[16:]
+	if len(fields) < lossCount*4 {
+		return
+	}
+	for i := 0; i < lossCount; i++ {
+		frame := mediaExpandGT(checkpoint, int64(fields[0]))
+		packetID := binary.BigEndian.Uint16(fields[1:3])
+		if packetID == mediaAllPacketsLost || packetID == 0 {
+			st.requestResendLocked(frame, arrival, st.rtt)
+		}
+		fields = fields[4:]
+	}
+
+	if len(fields) < 6 || binary.BigEndian.Uint32(fields[:4]) != 0x43535432 {
+		return
+	}
+	octets := int(fields[5])
+	fields = fields[6:]
+	if len(fields) < octets {
+		return
+	}
+	start := checkpoint + 2
+	for i := 0; i < octets; i++ {
+		bits := fields[i]
+		for bit := 0; bit < 8; bit++ {
+			if bits&(1<<uint(bit)) != 0 {
+				frame := start + int64(i*8+bit)
+				if frame >= 0 && frame <= st.lastEnqueued {
+					st.acked[frame] = true
+				}
+			}
+		}
+	}
+}
+
+func (st *mediaState) requestResendLocked(frame int64, arrival time.Time, rtt time.Duration) {
+	if frame < 0 || frame > st.lastEnqueued || frame <= st.checkpoint {
+		return
+	}
+	if frame >= int64(len(st.lastSent)) || st.resendPending[frame] || st.acked[frame] {
+		return
+	}
+	sent := st.lastSent[frame]
+	if sent.IsZero() || sent.After(arrival.Add(-rtt)) {
+		return
+	}
+	st.resendPending[frame] = true
+	st.resend = append(st.resend, frame)
+}
+
+func mediaExpandLE(maximum, lower int64) int64 {
+	result := (maximum &^ 255) | lower
+	if result > maximum {
+		result -= 256
+	}
+	return result
+}
+
+func mediaExpandGT(base, lower int64) int64 {
+	return mediaExpandLE(base+256, lower)
+}
+
+func mediaBuildRTP(seq uint16, ssrc uint32, frame int, rtpTimestamp uint32, payload []byte) []byte {
+	packet := make([]byte, mediaRTPHeaderSize+len(payload))
+	packet[0] = 0x80
+	packet[1] = mediaMarkerBit | mediaPayloadType
+	binary.BigEndian.PutUint16(packet[2:4], seq)
+	binary.BigEndian.PutUint32(packet[4:8], rtpTimestamp)
+	binary.BigEndian.PutUint32(packet[8:12], ssrc)
+	packet[12] = 0xc0
+	packet[13] = byte(frame)
+	binary.BigEndian.PutUint16(packet[14:16], 0)
+	binary.BigEndian.PutUint16(packet[16:18], 0)
+	packet[18] = byte(frame)
+	copy(packet[mediaRTPHeaderSize:], payload)
+	return packet
+}
+
+func mediaBuildSR(ssrc uint32, ntp uint64, rtpTimestamp, packets, octets uint32) []byte {
+	packet := make([]byte, 28)
+	packet[0] = 0x80
+	packet[1] = 200
+	binary.BigEndian.PutUint16(packet[2:4], 6)
+	binary.BigEndian.PutUint32(packet[4:8], ssrc)
+	binary.BigEndian.PutUint64(packet[8:16], ntp)
+	binary.BigEndian.PutUint32(packet[16:20], rtpTimestamp)
+	binary.BigEndian.PutUint32(packet[20:24], packets)
+	binary.BigEndian.PutUint32(packet[24:28], octets)
+	return packet
+}
+
+func mediaNTP(now time.Time) uint64 {
+	seconds := uint64(now.Unix() + mediaNTPUnixOffset)
+	fraction := uint64(now.Nanosecond()) * (uint64(1) << 32) / 1000000000
+	return seconds<<32 | fraction
+}
