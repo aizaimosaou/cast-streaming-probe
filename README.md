@@ -1,4 +1,6 @@
-# Cast Streaming Probe (HomeMaxProbe)
+# Cast Streaming Probe (HomeMaxProbe) · v0.2.0-rc3
+
+[Download v0.2.0-rc3 (pre-release)](https://github.com/aizaimosaou/cast-streaming-probe/releases/tag/v0.2.0-rc3). Software loopback verified. Physical Google Home Max testing is still pending.
 
 Experimental audio-only Cast Streaming sender for checking a speaker you own. The probe asks for a target playout delay and records what the receiver reports over RTCP. **It cannot measure when sound reaches your ear.** A successful protocol run still needs a listening check.
 
@@ -6,7 +8,7 @@ This is an independent pure-Go implementation with zero third-party Go modules (
 
 ## Which path should I use?
 
-- **Speaker owners** can start with the Windows steps below. The default double-click behavior is unchanged from the earlier Home Max utility. The SR switches require this version.
+- **Speaker owners** can start with the Windows steps below. Double-click for the guided check. Any command-line argument selects non-interactive mode.
 - **Developers** can build this same program from source and compare [no SR, initial SR and periodic SR](docs/measurement.md). See [observations and seven reports](examples/results.md), [clock mapping](docs/clock-synchronization.md), [protocol and fixture](docs/protocol.md) and [OwnTone integration notes](docs/owntone-integration.md).
 
 On an Open Screen software receiver at 100 ms, the initial SR alone was enough to complete a 12-second run. With SRs off, the receiver logged packet drops before the first SR. We have no hardware timing measurements.
@@ -15,9 +17,17 @@ On an Open Screen software receiver at 100 ms, the initial SR alone was enough t
 
 1. Put the PC and speaker on the same trusted LAN. Use an idle, ungrouped speaker. **Lower its volume before starting.** The probe launches a Cast app, which can interrupt playback. It sends no volume or firmware changes.
 2. Extract the Windows release into a writable folder. Double-click `HomeMaxProbe.exe`, enter the speaker's private IPv4 address and press Enter. A blank input cancels.
-3. Listen for ten short tones over about 12 seconds at the 400 ms baseline. Note missing tones, stutter or silence. No microphone is needed. The console shows the report filename.
+3. Listen for a steady 10-second tone over about 12 seconds at the 400 ms baseline. Note dropouts, stutter or silence. No microphone is needed. Choose what you actually heard. A successful session can still be silent.
 
 The tool accepts private IPv4 or loopback addresses, uses TCP 8009 by default and sends UDP to the negotiated port on that same IP. It does not discover devices, contact a telemetry service or upload reports. The receiver itself may use its normal online services. Keep the report local until reviewed.
+
+## Guided test (no arguments)
+
+Invalid addresses prompt again. A blank address cancels. The initial test requests 400 ms. If it completes and you do not report silence, you can continue at 200, 100, 60, 50, 40, 20 and 100 ms. Each step starts a new session. Allow about two minutes plus time to answer. The final 100 ms repeats an earlier setting. Connection, authentication and launch failures stop the sequence. Later negotiation or media failures can be recorded while the remaining targets continue.
+
+Press Ctrl+C once to end early and let the program save collected results. Closing the window abruptly can lose them. Speaker model and firmware are optional. Leave them blank if unsure. Do not enter a personal device name, address or serial number.
+
+The wizard saves one probe-report-YYYYMMDD-HHMMSS.txt in the current working directory. The summary separates protocol results from listening observations. The lowest clear target is the smallest request with protocol success and a clear listening response. It does not measure acoustic latency. A later round timeout during negotiation or media allows the next step, including the final recovery run. Setup timeouts stop the wizard. Review the diagnostics before sharing. You can attach the reviewed text file or paste just the summary in a [device test issue](https://github.com/aizaimosaou/cast-streaming-probe/issues/new?template=device-test.yml) after the template is published. Issues are public. Nothing is submitted automatically.
 
 ## PowerShell
 
@@ -29,22 +39,26 @@ Replace the example IP. Use a new report name each time. Without `-evidence`, ou
 .\HomeMaxProbe.exe -ip 192.168.1.50 -delay 40 -request-adaptive-ext -evidence adaptive40.evidence
 ```
 
-Run the matrix only after the baseline succeeds. It launches separate sessions at 400, 200, 100, 60, 40, 20 and 100 ms, stopping at the first failure. Allow about two minutes. The last command requests the optional adaptive extension for comparison with the unmodified 40 ms offer. It does not change the target during playback.
+Run the matrix only after the baseline succeeds. It launches separate sessions at 400, 200, 100, 60, 50, 40, 20 and 100 ms, stopping at the first failure. Allow about two minutes. The last command requests the optional adaptive extension for comparison with the unmodified 40 ms offer. It does not change the target during playback.
 
 On Linux or macOS, run the same flags with `./HomeMaxProbe` instead of `.\HomeMaxProbe.exe`.
 
 ## Reading results
 
-- `result ok` means the sender completed the protocol check and received heartbeat replies. Check `send_complete`, `media_rtcp` and whether you actually heard the tones.
+- `result ok` means the sender completed the protocol check and received heartbeat replies. Check `send_complete`, `media_rtcp` and whether you actually heard the tone.
 - `delay_min_ms` and `delay_max_ms` are receiver checkpoint reports. RTT is a network statistic. Retransmissions are not a loss rate. Neither an ANSWER nor matching RTCP feedback proves a particular acoustic delay.
 - An absent extension in an ANSWER cannot identify the device's internal policy. A failure at `device_auth`, CONNECT or LAUNCH is not proof that a delay was rejected. There is no fallback to the video app.
 - Exit codes are 0 for success, 1 for a failed session or timeout, and 2 for invalid arguments or an unavailable output file. The overall limit is 30 seconds per session. A failed matrix can contain earlier successful runs.
 
-If sharing results, include OS, CPU architecture, firmware version, whether playback was audible and any dropouts. Review only the .evidence file for sharing. It omits the target IP, session IDs, certificates and encryption keys. Do not share full terminal captures or private keys.
+If sharing results, include OS, CPU architecture, firmware version, whether playback was audible and any dropouts. Review the wizard report or CLI .evidence file before sharing. It omits the target IP, session IDs, certificates and encryption keys. Do not share full terminal captures or private keys.
+
+## Interpreting CLI diagnostics
+
+A failure keeps the legacy result line and adds a diagnostic reason. Unknown device messages are sanitized. The media summary includes first_feedback_ms from media start, max_feedback_gap_ms between consecutive valid checkpoints, and delay_changes. Missing timing values use -1. The first 16 changes are listed as elapsed-ms:checkpoint-frame:previous-ms:new-ms. Unacknowledged frames and retransmissions are not measurements of packet loss. Historical example reports come from v0.1.0.
 
 ## Build from source
 
-The source archive includes all Go source files, unit tests, both public trust anchors and the encoded pulse sequence. No third-party Go modules are required.
+The source archive includes all Go source files, unit tests, both public trust anchors and the encoded sine wave. No third-party Go modules are required.
 
 On Linux or macOS (Go 1.22+):
 
@@ -66,11 +80,11 @@ go build -buildvcs=false -trimpath -ldflags="-s -w" -o HomeMaxProbe.exe .
 Get-FileHash .\HomeMaxProbe.exe -Algorithm SHA256
 ```
 
-The supplied binary was cross-compiled with Go 1.27.5 on Linux amd64. For a byte comparison use that toolchain and an unchanged source archive without Git metadata. SHA-256 checks detect mismatches, not publisher identity.
+The Windows candidate was cross-compiled with Go 1.27.5 on Linux amd64. For a byte comparison use that toolchain and an unchanged source archive without Git metadata. SHA-256 checks detect mismatches, not publisher identity.
 
 ## Implementation and limits
 
-Cast app `85CDB22F`, one stereo Opus stream at 48 kHz, 20 ms frames, 960 RTP ticks per frame. By default the sender transmits an initial RTCP Sender Report before the first Opus frame and periodic Sender Reports every 500 ms so the receiver can map NTP-to-RTP timestamps, and parses Cast RTCP feedback (`CAST` / `CST2`) to log the receiver's reported `playout_delay`. The embedded file holds 600 raw packets, each prefixed with its little-endian 16-bit length. It was made offline using libopus and contains ten short 2 kHz pulses. No microphone, audio capture or speaker pairing is involved.
+Cast app `85CDB22F`, one stereo Opus stream at 48 kHz, 20 ms frames, 960 RTP ticks per frame. By default the sender transmits an initial RTCP Sender Report before the first Opus frame and periodic Sender Reports every 500 ms so the receiver can map NTP-to-RTP timestamps, and parses Cast RTCP feedback (`CAST` / `CST2`) to log the receiver's reported `playout_delay`. The embedded file holds 600 raw packets, each prefixed with its little-endian 16-bit length. It was made offline using libopus and contains a 10-second 440 Hz sine with 1 second of silence at each end. No microphone, audio capture or speaker pairing is involved.
 
 Cast uses a temporary TLS certificate. The probe uses Cast DeviceAuth instead of ordinary web hostname verification. Before CONNECT it requests SHA-256 in the challenge and verifies the certificate chain, nonce, validity and RSASSA-PKCS1-v1.5 signature (SHA-256 or legacy SHA-1, matching Open Screen's default policy) binding the nonce and TLS leaf. This experimental implementation does not check Cast revocation lists or implement all Open Screen compatibility paths. Use only on a trusted network. The optional `-dev-root` replaces production roots with a supplied public PEM for a controlled software receiver. Never use that option for a real speaker or load a root supplied by a stranger.
 

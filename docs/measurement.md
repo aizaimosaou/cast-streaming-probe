@@ -2,7 +2,7 @@
 
 ## Speaker owner
 
-Use an idle speaker on your own LAN at low volume. A session can interrupt playback. Start with the normal 400 ms run described in the [README](../README.md). Stop if the sound is uncomfortable. Report whether you heard ten tones, any dropouts, OS, CPU and firmware. A recording is optional. Do not use a development root on hardware.
+Use an idle speaker on your own LAN at low volume. A session can interrupt playback. Start with the normal 400 ms run described in the [README](../README.md). Stop if the sound is uncomfortable. Report whether you heard a steady 10-second tone, any dropouts, OS, CPU and firmware. A recording is optional. Do not use a development root on hardware.
 
 ## Developer
 

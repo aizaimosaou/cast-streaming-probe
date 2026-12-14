@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bufio"
+	"context"
 	"crypto/tls"
 	_ "embed"
 	"encoding/binary"
@@ -11,12 +11,12 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
+	"os/signal"
 	"sync"
 	"time"
 )
 
-//go:embed pulse.opuspack
+//go:embed sine.opuspack
 var tones []byte
 
 //go:embed cast.der
@@ -32,6 +32,10 @@ func evidence(event, format string, args ...any) {
 	logMu.Lock()
 	defer logMu.Unlock()
 	line := event + " " + fmt.Sprintf(format, args...)
+	if wizardLog != nil {
+		wizardLog.captureLocked(event, line)
+		return
+	}
 	fmt.Println(line)
 	if logFile != nil {
 		fmt.Fprintln(logFile, line)
@@ -123,12 +127,13 @@ var srMode = flag.String("sr", "on", "send RTCP Sender Reports: on or off")
 var srInterval = flag.Int("sr-interval", 500, "Sender Report interval in milliseconds (20..30000, SR on only)")
 
 func main() {
-	interactive := len(os.Args) == 1
-	reader := bufio.NewReader(os.Stdin)
+	if len(os.Args) == 1 {
+		os.Exit(runWizard())
+	}
 	target := flag.String("ip", "", "private IPv4 address of your Cast speaker")
 	port := flag.Int("port", 8009, "Cast port")
-	matrix := flag.Bool("matrix", false, "run 400, 200, 100, 60, 40, 20, 100 ms in separate sessions")
-	delay := flag.Int("delay", 400, "target ms: 400, 200, 100, 60, 40 or 20")
+	matrix := flag.Bool("matrix", false, "run 400, 200, 100, 60, 50, 40, 20, 100 ms in separate sessions")
+	delay := flag.Int("delay", 400, "target ms: 400, 200, 100, 60, 50, 40 or 20")
 	adaptive := flag.Bool("request-adaptive-ext", false, "request adaptive playout delay in the audio offer")
 	root := flag.String("dev-root", "", "public test CA PEM for software receiver only")
 	report := flag.String("evidence", "", "create a new sanitized report file")
@@ -137,20 +142,9 @@ func main() {
 		fmt.Println("Invalid SR mode or interval")
 		os.Exit(2)
 	}
-	if interactive {
-		fmt.Println("Home Max Probe | experimental")
-		fmt.Println("Lower the speaker volume first. This interrupts playback and sends ten short tones.")
-		fmt.Print("Speaker LAN IPv4 (blank to cancel): ")
-		line, _ := reader.ReadString('\n')
-		*target = strings.TrimSpace(line)
-		if *target == "" {
-			return
-		}
-		*report = "probe-" + time.Now().Format("20060102-150405") + ".evidence"
-	}
 	ip := net.ParseIP(*target).To4()
 	switch *delay {
-	case 400, 200, 100, 60, 40, 20:
+	case 400, 200, 100, 60, 50, 40, 20:
 	default:
 		fmt.Println("Unsupported delay")
 		os.Exit(2)
@@ -170,17 +164,28 @@ func main() {
 	fmt.Println("Use low volume. This will interrupt playback. Only use your own receiver.")
 	delays := []int{*delay}
 	if *matrix {
-		delays = []int{400, 200, 100, 60, 40, 20, 100}
+		delays = []int{400, 200, 100, 60, 50, 40, 20, 100}
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
 	var err error
 	for i, ms := range delays {
 		if i > 0 {
-			time.Sleep(time.Second)
+			select {
+			case <-time.After(time.Second):
+			case <-ctx.Done():
+			}
+		}
+		if ctx.Err() != nil {
+			err = roundContextError(ctx)
+			reportFailure(err)
+			break
 		}
 		evidence("start", "run=%d delay_ms=%d adaptive=%t development_root=%t sr=%s sr_interval_ms=%d", i+1, ms, *adaptive, *root != "", *srMode, *srInterval)
-		err = run(ip, *port, ms, *adaptive, *root)
+		err = run(ctx, ip, *port, ms, *adaptive, *root)
 		if err != nil {
-			evidence("result", "failed stage=%s", err)
+			reportFailure(err)
 			break
 		}
 		evidence("result", "ok protocol_only=true")
@@ -189,28 +194,78 @@ func main() {
 		logFile.Close()
 		fmt.Println("Report:", *report)
 	}
-	if interactive {
-		fmt.Print("Press Enter to close.")
-		reader.ReadString('\n')
-	}
 	if err != nil {
 		os.Exit(1)
 	}
 }
-func run(ip net.IP, port, delay int, adaptive bool, root string) error {
-	watchdog := time.AfterFunc(30*time.Second, func() { evidence("timeout", "total=30s"); os.Exit(1) })
-	defer watchdog.Stop()
-	c, err := tls.DialWithDialer(&net.Dialer{Timeout: 8 * time.Second}, "tcp4", (&net.TCPAddr{IP: ip, Port: port}).String(), &tls.Config{
-		// Cast authenticates the temporary TLS certificate with DeviceAuth before CONNECT.
-		InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
-	})
-	if err != nil {
-		return errors.New("tls")
+
+func reportFailure(err error) {
+	evidence("result", "failed stage=%s", err)
+	evidence("diagnostic", "%s", diagnosticFields(err))
+}
+
+func roundContextError(ctx context.Context) error {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		evidence("timeout", "total=30s")
+		return newDiag("timeout", diagRoundTimeout)
+	case errors.Is(ctx.Err(), context.Canceled):
+		return newDiag("interrupted", diagUserInterrupt)
 	}
-	defer c.Close()
+	return newDiag("failed", diagReasonOther)
+}
+
+// closeOnCancel closes conn as soon as ctx is done so blocked reads and writes
+// wake immediately. The returned stop function waits for the watcher to exit.
+func closeOnCancel(ctx context.Context, closeFn func()) (stop func()) {
+	done := make(chan struct{})
+	stopCh := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-ctx.Done():
+			closeFn()
+		case <-stopCh:
+		}
+	}()
+	return func() {
+		close(stopCh)
+		<-done
+	}
+}
+
+func run(ctx context.Context, ip net.IP, port, delay int, adaptive bool, root string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	dialer := &net.Dialer{Timeout: 8 * time.Second}
+	raw, err := dialer.DialContext(ctx, "tcp4", (&net.TCPAddr{IP: ip, Port: port}).String())
+	if err != nil {
+		if ctx.Err() != nil {
+			return roundContextError(ctx)
+		}
+		return diagDialError(err)
+	}
+	defer raw.Close()
+	stopWatch := closeOnCancel(ctx, func() { _ = raw.Close() })
+	defer stopWatch()
+
+	// Cast authenticates the temporary TLS certificate with DeviceAuth before CONNECT.
+	c := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+	handshake, stopHandshake := context.WithTimeout(ctx, 8*time.Second)
+	defer stopHandshake()
+	if err := c.HandshakeContext(handshake); err != nil {
+		if ctx.Err() != nil {
+			return roundContextError(ctx)
+		}
+		return diagHandshakeError(err)
+	}
 
 	if err = authenticate(c, root); err != nil {
-		return errors.New("device_auth")
+		if ctx.Err() != nil {
+			return roundContextError(ctx)
+		}
+		return diagAuth(err)
 	}
 	evidence("auth", "verified=true")
 	c.SetDeadline(time.Now().Add(10 * time.Second))
@@ -220,5 +275,16 @@ func run(ip net.IP, port, delay int, adaptive bool, root string) error {
 		frames = append(frames, b[2:n+2])
 		b = b[2+n:]
 	}
-	return session(c, ip, frames, delay, adaptive)
+	phase := "connect"
+	err = session(ctx, c, ip, frames, delay, adaptive, &phase)
+	if err != nil && ctx.Err() != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			evidence("timeout", "total=30s")
+			d := newDiag("timeout", diagRoundTimeout)
+			d.phase = phase
+			return d.field("phase", phase)
+		}
+		return roundContextError(ctx)
+	}
+	return err
 }

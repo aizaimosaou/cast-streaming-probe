@@ -1,0 +1,54 @@
+name: Speaker compatibility report
+description: Share results from a speaker you own
+title: "[Device test] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Review the report before sharing. Remove personal names, network addresses, serial numbers, paths and credentials. Leave out screenshots, recordings and certificates.
+  - type: input
+    id: device
+    attributes:
+      label: Speaker model
+      placeholder: Google Home Max
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version (optional)
+  - type: input
+    id: system
+    attributes:
+      label: Sender OS and CPU
+      placeholder: Windows 11 x64
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Probe version
+    validations:
+      required: true
+  - type: dropdown
+    id: playback
+    attributes:
+      label: What did you hear at the 400 ms baseline?
+      options:
+        - Steady tone was clear
+        - Dropouts
+        - Distortion or stuttering
+        - Silence
+        - Unsure or test stopped early
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Reviewed report or summary
+      description: Paste the text or attach the reviewed .txt report. Include any changes in playback at lower targets. No recording needed.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional observations (optional)
+      description: Mention Wi-Fi band if known. Avoid sharing your network name.

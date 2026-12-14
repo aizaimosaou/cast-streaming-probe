@@ -6,14 +6,14 @@ Start with [main.go](../main.go) for CLI options, Cast message framing, the embe
 
 [media.go](../media.go) encrypts encoded frames with the negotiated key and IV. It sends audio and SR to the negotiated UDP port and handles feedback and retransmissions. See mediaParseCompound, mediaParseReceiverReport and mediaParseCastFeedback. A checkpoint is a feedback event. Multiple reports may refer to the same frame. The reported delay comes from Cast feedback, not the SR or the standard receiver report. No reports means unavailable (−1). RTT uses matched LSR/DLSR and is bounded by the implementation. Ignore rtt_us when rtt_available=0.
 
-## Pulse fixture
+## Sine fixture
 
-The Go build embeds pulse.opuspack. A local Linux machine with Python 3 and libopus.so.0 can regenerate it in an empty directory using the command below from the repository root. Encoder versions can affect the bytes.
+The Go build embeds sine.opuspack. A local Linux machine with Python 3 and libopus.so.0 can regenerate it in an empty directory using the command below from the repository root. Encoder versions can affect the bytes.
 
 ```sh
-mkdir pulse-check
-(cd pulse-check && python3 ../tools/generate.py)
-cmp pulse-check/pulse.opuspack pulse.opuspack
+mkdir sine-check
+(cd sine-check && python3 ../tools/generate_sine.py)
+cmp sine-check/sine.opuspack sine.opuspack
 ```
 
-The generator decodes all 600 frames and verifies ten peaks. The software receiver used in the examples has a dummy player. It does not verify sound output.
+The 440 Hz tone lasts 10 seconds with 20 ms fades and one second of silence on each side. The original tools/generate.py generates the pulse sequence used in earlier examples. The software receiver used in the examples has a dummy player. It does not verify sound output.

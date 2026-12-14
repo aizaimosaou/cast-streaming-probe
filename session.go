@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
@@ -28,7 +29,7 @@ const (
 
 	sessAudioOnlyAppID = "85CDB22F"
 	sessAdaptiveExt    = "adaptive_playout_delay"
-	sessUserAgent      = "HomeMaxProbe/0.1"
+	sessUserAgent      = "HomeMaxProbe/" + wizardVersion
 
 	sessReqGetStatus = 1
 	sessReqLaunch    = 2
@@ -55,7 +56,7 @@ var (
 	errSessRandom    = errors.New("cast random failed")
 )
 
-func session(c *tls.Conn, ip net.IP, frames [][]byte, delay int, adaptive bool) error {
+func session(ctx context.Context, c *tls.Conn, ip net.IP, frames [][]byte, delay int, adaptive bool, phase *string) error {
 	var pongs atomic.Int64
 
 	if err := sessConnect(c, sessReceiverID, &pongs); err != nil {
@@ -63,6 +64,7 @@ func session(c *tls.Conn, ip net.IP, frames [][]byte, delay int, adaptive bool) 
 	}
 	evidence("connected", "device_auth=ok policy=audio_only")
 
+	*phase = "launch"
 	sessionID, transportID, err := sessLaunch(c, &pongs)
 	if err != nil {
 		return err
@@ -70,25 +72,34 @@ func session(c *tls.Conn, ip net.IP, frames [][]byte, delay int, adaptive bool) 
 
 	defer sessSendClose(c, sessReceiverID)
 	defer sessSendStop(c, sessionID)
+	*phase = "connect"
 	if err := sessConnect(c, transportID, &pongs); err != nil {
 		return err
 	}
 
 	defer sessSendClose(c, transportID)
+	*phase = "negotiation"
 	ssrc, receiverSSRC, udpPort, key, iv, err := sessNegotiate(c, transportID, delay, adaptive, &pongs)
 	if err != nil {
 		return err
 	}
 
+	*phase = "media"
 	c.SetDeadline(time.Now().Add(24 * time.Second))
 	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: ip, Port: udpPort})
 	if err != nil {
-		return errSessMedia
+		return stageDiag(errSessMedia, diagMediaDialFailed)
 	}
-	defer conn.Close()
 
-	done := make(chan error, 1)
-	go func() { done <- stream(conn, ssrc, receiverSSRC, key, iv, frames, delay) }()
+	stopUDP := closeOnCancel(ctx, func() { _ = conn.Close() })
+	defer stopUDP()
+
+	streamErr := make(chan error, 1)
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		streamErr <- stream(conn, ssrc, receiverSSRC, key, iv, frames, delay)
+	}()
 
 	readerErr := make(chan error, 1)
 	readerDone := make(chan struct{})
@@ -99,16 +110,17 @@ func session(c *tls.Conn, ip net.IP, frames [][]byte, delay int, adaptive bool) 
 		}
 	}()
 	defer func() {
+		_ = conn.Close()
 		_ = c.SetReadDeadline(time.Now())
-		select {
-		case <-readerDone:
-		case <-time.After(250 * time.Millisecond):
+		if ctx.Err() != nil {
+			_ = c.SetDeadline(time.Now())
 		}
+		<-streamDone
+		<-readerDone
 	}()
 
 	if err := sessSendPing(c); err != nil {
-		conn.Close()
-		return errSessHeartbeat
+		return stageDiag(errSessHeartbeat, diagHeartbeatWriteFailed)
 	}
 
 	ticker := time.NewTicker(4 * time.Second)
@@ -118,16 +130,16 @@ func session(c *tls.Conn, ip net.IP, frames [][]byte, delay int, adaptive bool) 
 loop:
 	for {
 		select {
-		case mediaErr = <-done:
+		case mediaErr = <-streamErr:
 			break loop
 		case <-ticker.C:
 			if err := sessSendPing(c); err != nil {
-				conn.Close()
-				return errSessHeartbeat
+				return stageDiag(errSessHeartbeat, diagHeartbeatWriteFailed)
 			}
 		case <-readerErr:
-			conn.Close()
-			return errSessLink
+			return stageDiag(errSessLink, diagConnectionLost)
+		case <-ctx.Done():
+			return stageDiag(errSessLink, diagSessionCanceled)
 		}
 	}
 
@@ -135,22 +147,22 @@ loop:
 	evidence("heartbeat", "pongs=%d", pongCount)
 
 	if mediaErr != nil {
-		return mediaErr
+		return mediaDiag(mediaErr)
 	}
 	if pongCount == 0 {
-		return errSessNoPong
+		return stageDiag(errSessNoPong, diagNoPong)
 	}
 	return nil
 }
 
 func sessConnect(c *tls.Conn, dst string, pongs *atomic.Int64) error {
 	if err := sessWrite(c, sessSenderID, dst, sessConnectionNS, sessConnectPayload()); err != nil {
-		return errSessConnect
+		return stageDiag(errSessConnect, diagConnectWriteFailed)
 	}
 	for {
 		p, obj, err := sessRecv(c, pongs)
 		if err != nil {
-			return errSessConnect
+			return stageDiag(errSessConnect, diagConnectReadFailed)
 		}
 		if p.binary || obj == nil || p.ns != sessConnectionNS {
 			continue
@@ -159,7 +171,7 @@ func sessConnect(c *tls.Conn, dst string, pongs *atomic.Int64) error {
 		case "CONNECTED":
 			return nil
 		case "CLOSE":
-			return errSessConnect
+			return stageDiag(errSessConnect, diagConnectClosed)
 		}
 	}
 }
@@ -195,14 +207,14 @@ func sessPlatform() int {
 func sessLaunch(c *tls.Conn, pongs *atomic.Int64) (string, string, error) {
 	getStatus := map[string]any{"type": "GET_STATUS", "requestId": sessReqGetStatus}
 	if err := sessWrite(c, sessSenderID, sessReceiverID, sessReceiverNS, getStatus); err != nil {
-		return "", "", errSessStatus
+		return "", "", stageDiag(errSessStatus, diagStatusWriteFailed)
 	}
 
 	launched := false
 	for {
 		p, obj, err := sessRecv(c, pongs)
 		if err != nil {
-			return "", "", errSessStatus
+			return "", "", stageDiag(errSessStatus, diagStatusReadFailed)
 		}
 		if p.binary || obj == nil || p.ns != sessReceiverNS {
 			continue
@@ -226,13 +238,13 @@ func sessLaunch(c *tls.Conn, pongs *atomic.Int64) (string, string, error) {
 					"supportedAppTypes": []string{"WEB"},
 				}
 				if err := sessWrite(c, sessSenderID, sessReceiverID, sessReceiverNS, launch); err != nil {
-					return "", "", errSessLaunch
+					return "", "", stageDiag(errSessLaunch, diagLaunchWriteFailed)
 				}
 				continue
 			}
 			sessionID, transportID, found, valid := sessRunningApp(obj)
 			if found && !valid {
-				return "", "", errSessLaunch
+				return "", "", stageDiag(errSessLaunch, diagLaunchInvalidApp)
 			}
 			if !found {
 				continue
@@ -240,9 +252,9 @@ func sessLaunch(c *tls.Conn, pongs *atomic.Int64) (string, string, error) {
 			evidence("app_launched", "app_id=%s session_id_present=1 transport_id_present=1", sessAudioOnlyAppID)
 			return sessionID, transportID, nil
 		case "LAUNCH_ERROR":
-			return "", "", errSessLaunch
+			return "", "", diagLaunchError(obj)
 		case "INVALID_REQUEST":
-			return "", "", errSessLaunch
+			return "", "", stageDiag(errSessLaunch, diagLaunchInvalidRequest)
 		}
 	}
 }
@@ -318,16 +330,16 @@ func sessObserveVolume(obj map[string]any) {
 func sessNegotiate(c *tls.Conn, transportID string, delay int, adaptive bool, pongs *atomic.Int64) (uint32, uint32, int, []byte, []byte, error) {
 	ssrc, err := sessRandomSsrc()
 	if err != nil {
-		return 0, 0, 0, nil, nil, errSessRandom
+		return 0, 0, 0, nil, nil, stageDiag(errSessRandom, diagRandomFailed)
 	}
 
 	key := make([]byte, 16)
 	if _, err := rand.Read(key); err != nil {
-		return 0, 0, 0, nil, nil, errSessRandom
+		return 0, 0, 0, nil, nil, stageDiag(errSessRandom, diagRandomFailed)
 	}
 	iv := make([]byte, 16)
 	if _, err := rand.Read(iv); err != nil {
-		return 0, 0, 0, nil, nil, errSessRandom
+		return 0, 0, 0, nil, nil, stageDiag(errSessRandom, diagRandomFailed)
 	}
 
 	audioStream := map[string]any{
@@ -360,7 +372,7 @@ func sessNegotiate(c *tls.Conn, transportID string, delay int, adaptive bool, po
 	}
 
 	if err := sessWrite(c, sessSenderID, transportID, sessWebrtcNS, offer); err != nil {
-		return 0, 0, 0, nil, nil, errSessOffer
+		return 0, 0, 0, nil, nil, stageDiag(errSessOffer, diagOfferWriteFailed)
 	}
 	evidence("offer_target", "targetDelay=%d", delay)
 	evidence("offer_verified", "pure_audio=1 audio_streams=1 video_streams=0")
@@ -376,7 +388,7 @@ func sessNegotiate(c *tls.Conn, transportID string, delay int, adaptive bool, po
 	for {
 		p, obj, err := sessRecv(c, pongs)
 		if err != nil {
-			return 0, 0, 0, nil, nil, errSessAnswer
+			return 0, 0, 0, nil, nil, stageDiag(errSessAnswer, diagAnswerReadFailed)
 		}
 		if p.binary || obj == nil || p.ns != sessWebrtcNS {
 			continue
@@ -387,38 +399,38 @@ func sessNegotiate(c *tls.Conn, transportID string, delay int, adaptive bool, po
 
 		sequence, ok := sessInt(obj, "seqNum")
 		if !ok || sequence != sessOfferSequence {
-			return 0, 0, 0, nil, nil, errSessInvalid
+			return 0, 0, 0, nil, nil, stageDiag(errSessInvalid, diagAnswerBadSequence)
 		}
 		if sessStr(obj, "result") != "ok" {
-			return 0, 0, 0, nil, nil, errSessInvalid
+			return 0, 0, 0, nil, nil, diagAnswerRejected(obj)
 		}
 
 		answer, ok := sessMap(obj, "answer")
 		if !ok {
-			return 0, 0, 0, nil, nil, errSessInvalid
+			return 0, 0, 0, nil, nil, stageDiag(errSessInvalid, diagAnswerMissing)
 		}
 
 		udpPort, ok := sessInt(answer, "udpPort")
 		if !ok || udpPort < 1 || udpPort > 65535 {
-			return 0, 0, 0, nil, nil, errSessInvalid
+			return 0, 0, 0, nil, nil, stageDiag(errSessInvalid, diagAnswerBadUDPPort)
 		}
 
 		sendIndexes, ok := sessArray(answer, "sendIndexes")
 		if !ok || len(sendIndexes) != 1 {
-			return 0, 0, 0, nil, nil, errSessInvalid
+			return 0, 0, 0, nil, nil, stageDiag(errSessInvalid, diagAnswerBadSendIndex)
 		}
 		index, ok := sessIntValue(sendIndexes[0])
 		if !ok || index != 0 {
-			return 0, 0, 0, nil, nil, errSessInvalid
+			return 0, 0, 0, nil, nil, stageDiag(errSessInvalid, diagAnswerBadSendIndex)
 		}
 
 		ssrcs, ok := sessArray(answer, "ssrcs")
 		if !ok || len(ssrcs) != 1 {
-			return 0, 0, 0, nil, nil, errSessInvalid
+			return 0, 0, 0, nil, nil, stageDiag(errSessInvalid, diagAnswerBadSsrcs)
 		}
 		receiverSSRC, ok := sessUint32Value(ssrcs[0])
 		if !ok {
-			return 0, 0, 0, nil, nil, errSessInvalid
+			return 0, 0, 0, nil, nil, stageDiag(errSessInvalid, diagAnswerBadSsrcs)
 		}
 
 		extensions, hasExtensions := answer["rtpExtensions"]

@@ -5,7 +5,10 @@ import (
 	"crypto/cipher"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -30,24 +33,38 @@ var (
 	mediaErrDrain   = errors.New("media: drain timeout")
 )
 
+type mediaCheckpointJump struct {
+	frame     int64
+	elapsedMS int64
+	from      int64
+	to        int64
+}
+
 type mediaState struct {
-	mu              sync.Mutex
-	lastEnqueued    int64
-	checkpoint      int64
-	haveCheckpoint  bool
-	checkpointCount int
-	delayFirst      int
-	delayLast       int
-	delayMin        int
-	delayMax        int
-	acked           map[int64]bool
-	lastSent        []time.Time
-	resend          []int64
-	resendPending   map[int64]bool
-	srTimes         map[uint32]time.Time
-	rtt             time.Duration
-	rttSamples      int
-	readErr         error
+	mu                   sync.Mutex
+	lastEnqueued         int64
+	checkpoint           int64
+	haveCheckpoint       bool
+	checkpointCount      int
+	delayFirst           int
+	delayLast            int
+	delayMin             int
+	delayMax             int
+	start                time.Time
+	firstCheckpointMS    int64
+	haveFirstCheckpoint  bool
+	lastCheckpointAt     time.Time
+	maxCheckpointGapMS   int64
+	checkpointJumps      int
+	checkpointJumpsFirst []mediaCheckpointJump
+	acked                map[int64]bool
+	lastSent             []time.Time
+	resend               []int64
+	resendPending        map[int64]bool
+	srTimes              map[uint32]time.Time
+	rtt                  time.Duration
+	rttSamples           int
+	readErr              error
 }
 
 type mediaStreamer struct {
@@ -83,16 +100,18 @@ func stream(conn *net.UDPConn, ssrc, receiverSSRC uint32, key, iv []byte, frames
 	}
 
 	st := &mediaState{
-		lastEnqueued:  -1,
-		checkpoint:    -1,
-		delayFirst:    -1,
-		delayLast:     -1,
-		delayMin:      -1,
-		delayMax:      -1,
-		acked:         make(map[int64]bool),
-		lastSent:      make([]time.Time, len(frames)),
-		resendPending: make(map[int64]bool),
-		srTimes:       make(map[uint32]time.Time),
+		lastEnqueued:       -1,
+		checkpoint:         -1,
+		delayFirst:         -1,
+		delayLast:          -1,
+		delayMin:           -1,
+		delayMax:           -1,
+		firstCheckpointMS:  -1,
+		maxCheckpointGapMS: -1,
+		acked:              make(map[int64]bool),
+		lastSent:           make([]time.Time, len(frames)),
+		resendPending:      make(map[int64]bool),
+		srTimes:            make(map[uint32]time.Time),
 	}
 	m := &mediaStreamer{
 		conn:      conn,
@@ -104,6 +123,11 @@ func stream(conn *net.UDPConn, ssrc, receiverSSRC uint32, key, iv []byte, frames
 
 	evidence("source", "packets=%d rtp_step=%d first_rtp=0 last_rtp=%d",
 		len(frames), mediaRTPStep, int64(len(frames)-1)*mediaRTPStep)
+
+	// The measurement start must precede the read goroutine so every feedback
+	// arrival is expressed relative to it.
+	m.start = time.Now()
+	st.start = m.start
 
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -120,7 +144,6 @@ func stream(conn *net.UDPConn, ssrc, receiverSSRC uint32, key, iv []byte, frames
 		wg.Wait()
 	}()
 
-	m.start = time.Now()
 	mediaReportInterval := time.Duration(*srInterval) * time.Millisecond
 	if *srMode == "on" {
 		if err := m.sendSR(m.start); err != nil {
@@ -277,6 +300,10 @@ func (m *mediaStreamer) readFailure() error {
 }
 
 func (m *mediaStreamer) emitSummary() {
+	evidence("media_rtcp", "%s", m.summaryFields())
+}
+
+func (m *mediaStreamer) summaryFields() string {
 	st := m.state
 	st.mu.Lock()
 	reports := st.checkpointCount
@@ -284,16 +311,42 @@ func (m *mediaStreamer) emitSummary() {
 	minimum, maximum := st.delayMin, st.delayMax
 	samples := st.rttSamples
 	rtt := st.rtt
+	firstCheckpoint := st.firstCheckpointMS
+	maxGap := st.maxCheckpointGapMS
+	jumps := st.checkpointJumps
+	jumpsFirst := append([]mediaCheckpointJump(nil), st.checkpointJumpsFirst...)
+	unacked := int64(0)
+	if st.lastEnqueued >= 0 {
+		for frame := st.checkpoint + 1; frame <= st.lastEnqueued; frame++ {
+			if !st.acked[frame] {
+				unacked++
+			}
+		}
+	}
 	st.mu.Unlock()
 
 	available := 0
 	if samples > 0 {
 		available = 1
 	}
-	evidence("media_rtcp",
-		"checkpoint_reports=%d delay_first_ms=%d delay_last_ms=%d delay_min_ms=%d delay_max_ms=%d retransmits=%d rtt_available=%d rtt_samples=%d rtt_us=%d",
+	elapsed := int64(time.Since(m.start) / time.Millisecond)
+	return fmt.Sprintf(
+		"checkpoint_reports=%d delay_first_ms=%d delay_last_ms=%d delay_min_ms=%d delay_max_ms=%d retransmits=%d rtt_available=%d rtt_samples=%d rtt_us=%d first_feedback_ms=%d max_feedback_gap_ms=%d delay_changes=%d delay_changes_listed=%d delay_changes_first16=%s elapsed_ms=%d unacked_frames=%d",
 		reports, first, last, minimum, maximum, m.retransmits, available, samples,
-		int64(rtt/time.Microsecond))
+		int64(rtt/time.Microsecond), firstCheckpoint, maxGap, jumps, len(jumpsFirst),
+		mediaFormatJumps(jumpsFirst), elapsed, unacked)
+}
+
+func mediaFormatJumps(jumps []mediaCheckpointJump) string {
+	if len(jumps) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(jumps))
+	for _, jump := range jumps {
+		parts = append(parts, strconv.FormatInt(jump.elapsedMS, 10)+":"+strconv.FormatInt(jump.frame, 10)+":"+
+			strconv.FormatInt(jump.from, 10)+":"+strconv.FormatInt(jump.to, 10))
+	}
+	return strings.Join(parts, ",")
 }
 
 func mediaReadLoop(conn *net.UDPConn, st *mediaState, ssrc, receiverSSRC uint32, delay int, done <-chan struct{}) {
@@ -427,8 +480,34 @@ func mediaParseCastFeedback(st *mediaState, body []byte, arrival time.Time, ssrc
 	}
 
 	lossCount := int(body[13])
+	if len(body) < 16+lossCount*4 {
+		return
+	}
 	playoutDelay := int(binary.BigEndian.Uint16(body[14:16]))
 
+	elapsedMS := mediaSinceStartMS(st.start, arrival)
+	if !st.haveFirstCheckpoint {
+		st.haveFirstCheckpoint = true
+		st.firstCheckpointMS = elapsedMS
+		st.maxCheckpointGapMS = -1
+	} else if !st.lastCheckpointAt.IsZero() {
+		gapMS := int64(arrival.Sub(st.lastCheckpointAt) / time.Millisecond)
+		if gapMS >= 0 && (st.maxCheckpointGapMS < 0 || gapMS > st.maxCheckpointGapMS) {
+			st.maxCheckpointGapMS = gapMS
+		}
+	}
+	st.lastCheckpointAt = arrival
+
+	if st.haveCheckpoint && playoutDelay != st.delayLast {
+		st.checkpointJumps++
+		if len(st.checkpointJumpsFirst) < 16 {
+			st.checkpointJumpsFirst = append(st.checkpointJumpsFirst, mediaCheckpointJump{
+				elapsedMS: elapsedMS,
+				frame:     checkpoint, from: int64(st.delayLast),
+				to: int64(playoutDelay),
+			})
+		}
+	}
 	if checkpoint > st.checkpoint {
 		st.checkpoint = checkpoint
 	}
@@ -449,9 +528,7 @@ func mediaParseCastFeedback(st *mediaState, body []byte, arrival time.Time, ssrc
 	st.delayLast = playoutDelay
 
 	fields := body[16:]
-	if len(fields) < lossCount*4 {
-		return
-	}
+
 	for i := 0; i < lossCount; i++ {
 		frame := mediaExpandGT(checkpoint, int64(fields[0]))
 		packetID := binary.BigEndian.Uint16(fields[1:3])
@@ -496,6 +573,13 @@ func (st *mediaState) requestResendLocked(frame int64, arrival time.Time, rtt ti
 	}
 	st.resendPending[frame] = true
 	st.resend = append(st.resend, frame)
+}
+
+func mediaSinceStartMS(start, arrival time.Time) int64 {
+	if start.IsZero() || arrival.Before(start) {
+		return -1
+	}
+	return int64(arrival.Sub(start) / time.Millisecond)
 }
 
 func mediaExpandLE(maximum, lower int64) int64 {

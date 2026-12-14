@@ -22,7 +22,6 @@ import (
 	"encoding/asn1"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"os"
 	"time"
 )
@@ -117,7 +116,7 @@ func authenticate(c *tls.Conn, devRoot string) error {
 		return errors.New("auth: malformed challenge reply")
 	}
 	if message.hasError {
-		return fmt.Errorf("auth: device reported error type %d", message.errType)
+		return authDeviceError(message.errType)
 	}
 	if message.challenge != nil || message.response == nil {
 		return errors.New("auth: challenge reply missing response")
