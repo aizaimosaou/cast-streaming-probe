@@ -19,6 +19,10 @@ import (
 //go:embed sine.opuspack
 var tones []byte
 
+//go:embed pulse.opuspack
+var clicks []byte
+var clickMode = flag.Bool("clicks", false, "400/100 ms relative timing clicks with local PC reference (1300 Hz)")
+
 //go:embed cast.der
 var castDER []byte
 
@@ -138,6 +142,10 @@ func main() {
 	root := flag.String("dev-root", "", "public test CA PEM for software receiver only")
 	report := flag.String("evidence", "", "create a new sanitized report file")
 	flag.Parse()
+	if *clickMode && (*matrix || *adaptive || *srMode != "on" || *srInterval != 500 || *delay != 400) {
+		fmt.Println("Use -clicks with default streaming settings only.")
+		os.Exit(2)
+	}
 	if (*srMode != "on" && *srMode != "off") || *srInterval < 20 || *srInterval > 30000 || (*srMode == "off" && *srInterval != 500) {
 		fmt.Println("Invalid SR mode or interval")
 		os.Exit(2)
@@ -163,7 +171,12 @@ func main() {
 	}
 	fmt.Println("Use low volume. This will interrupt playback. Only use your own receiver.")
 	delays := []int{*delay}
-	if *matrix {
+	if *clickMode {
+		delays = []int{400, 100}
+		tones = clicks
+		referenceSoftwareOnly = *root != ""
+		evidence("clicks", "experimental=true absolute_latency=false ref_hz=%d cast_hz=2000 onset_analyzer=v2", referenceFreqHz)
+	} else if *matrix {
 		delays = []int{400, 200, 100, 60, 50, 40, 20, 100}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -172,8 +185,12 @@ func main() {
 	var err error
 	for i, ms := range delays {
 		if i > 0 {
+			pause := time.Second
+			if *clickMode {
+				pause = 1700 * time.Millisecond
+			}
 			select {
-			case <-time.After(time.Second):
+			case <-time.After(pause):
 			case <-ctx.Done():
 			}
 		}

@@ -126,6 +126,14 @@ func stream(conn *net.UDPConn, ssrc, receiverSSRC uint32, key, iv []byte, frames
 
 	// The measurement start must precede the read goroutine so every feedback
 	// arrival is expressed relative to it.
+	if *clickMode {
+		stop, err := startReference(delay)
+		if err != nil {
+			evidence("reference", "failed=true")
+			return err
+		}
+		defer stop()
+	}
 	m.start = time.Now()
 	st.start = m.start
 
@@ -168,6 +176,9 @@ func stream(conn *net.UDPConn, ssrc, receiverSSRC uint32, key, iv []byte, frames
 		}
 		if err := m.sendRTP(i, false); err != nil {
 			return err
+		}
+		if *clickMode && i > 0 && i%100 == 0 {
+			evidence("click", "frame=%d target_ms=%d send_late_us=%d", i, delay, time.Since(target).Microseconds())
 		}
 		if err := m.drainResends(); err != nil {
 			return err

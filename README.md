@@ -1,10 +1,23 @@
-# Cast Streaming Probe (HomeMaxProbe) · v0.2.0-rc3
+# Cast Streaming Probe (HomeMaxProbe) · v0.2.0-rc4
 
-[Download v0.2.0-rc3 (pre-release)](https://github.com/aizaimosaou/cast-streaming-probe/releases/tag/v0.2.0-rc3). Software loopback verified. Physical Google Home Max testing is still pending.
+[Download latest pre-release](https://github.com/aizaimosaou/cast-streaming-probe/releases). Software loopback verified; acoustic analyzer (`Analyze.html` v2) calibrated on a physical speaker (Phicomm R1) in a real room. Physical Google Home Max acoustic timing is still pending.
 
-Experimental audio-only Cast Streaming sender for checking a speaker you own. The probe asks for a target playout delay and records what the receiver reports over RTCP. **It cannot measure when sound reaches your ear.** A successful protocol run still needs a listening check.
+Experimental audio-only Cast Streaming sender for checking a speaker you own. In default tone mode, the probe asks for a target playout delay and records what the receiver reports over RTCP. In `-clicks` mode, it pairs local PC reference clicks (1300 Hz) with Cast speaker clicks (2000 Hz) across 400 ms and 100 ms rounds so a single phone recording can be analyzed locally in `Analyze.html` to check whether the speaker tracks the requested 300 ms change (`Δ ≈ 300 ms`).
 
-This is an independent pure-Go implementation with zero third-party Go modules (`CGO_ENABLED=0`), tested here on Linux amd64 and Windows x64. macOS is untested. It uses neither a browser nor a Web Audio receiver. The optional Windows x64 release build is standalone (unsigned; no WSL, administrator privileges, Go installation or external codecs needed). Review the source and build it yourself if you prefer.
+This is an independent pure-Go implementation with zero third-party Go modules (`CGO_ENABLED=0`). Prebuilt standalone binaries are provided for Windows x64, Linux x64, and macOS (arm64 / x64). It uses neither a browser nor a Web Audio receiver. Review the source and build it yourself if you prefer.
+
+## Relative acoustic timing check (`-clicks` + `Analyze.html`)
+
+Use this mode to verify whether a Cast speaker tracks a 300 ms target change (400 ms → 100 ms) in a real room:
+
+1. **Setup**: Put the PC and speaker on the same LAN (avoid double NAT / weak Wi-Fi). Route PC audio to **built-in or wired speakers** (not Bluetooth, HDMI, or Cast). Lower both volumes.
+2. **Record**: Place a phone midway between the PC speaker and the Cast speaker. Start a single recording (WAV 44.1/48 kHz recommended; disable voice enhancement/AGC if possible).
+3. **Run**:
+   - **Windows**: Double-click `Start.cmd` (or run `.\HomeMaxProbe.exe -clicks -ip 192.168.1.50 -evidence clicks.txt`).
+   - **Linux / macOS**: Run `./start.sh` (or `./HomeMaxProbe -clicks -ip 192.168.1.50 -evidence clicks.txt`). Local reference playback automatically uses `afplay` on macOS or `paplay` / `pw-play` / `aplay` on Linux.
+4. **Analyze locally**: Stop recording after both rounds finish (~28 s), open `Analyze.html` in Edge/Chrome, and select the audio file. Nothing is uploaded.
+   - `Analyze.html` v2 uses **first-arrival onset detection** (rejecting room reflections and mic-bump spikes) and supports both unified **1300 Hz × 2** (default in rc4, eliminating PC speaker/DSP frequency group-delay bias) and legacy **800 → 1300 Hz** recordings.
+   - A `Δ` near `300 ms` with `5/5 pairs` and low `MAD` supports tracking of the requested delay change. This measures relative delta only, not absolute latency.
 
 ## Which path should I use?
 
