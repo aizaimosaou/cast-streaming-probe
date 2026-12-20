@@ -1,0 +1,14 @@
+session,window,quantity,ms
+s1,0,cast_minus_reference_median,72.083
+s2,0,cast_minus_reference_median,91.968
+s3,0,cast_minus_reference_median,74.892
+d1,zero,right_minus_left_mean,0.376
+d2,zero,right_minus_left_mean,5.703
+d3,zero,right_minus_left_mean,0.279
+d3,plus5,right_minus_left_mean,5.308
+d3,plus10,right_minus_left_mean,10.302
+d3,return_zero,right_minus_left_mean,0.239
+long20,0,cast_minus_reference_median,80.698
+long40,0,cast_minus_reference_median,70.025
+long40,300,cast_minus_reference_median,80.704
+long40,600,cast_minus_reference_median,83.439

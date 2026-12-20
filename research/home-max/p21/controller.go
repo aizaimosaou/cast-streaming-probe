@@ -1,0 +1,698 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var origin = time.Now()
+
+func now() float64           { return time.Since(origin).Seconds() }
+func at(t float64) time.Time { return origin.Add(time.Duration(t * 1e9)) }
+func check(e error) {
+	if e != nil {
+		panic(e)
+	}
+}
+
+var out string
+var logf *os.File
+
+func log(s string, a ...any) {
+	v := fmt.Sprintf(s, a...)
+	fmt.Println(v)
+	fmt.Fprintf(logf, "%.6f %s\n", now(), v)
+}
+
+type Ref struct {
+	T       float64 `json:"t"`
+	Present float64 `json:"present"`
+	ID      int     `json:"id"`
+}
+type Part struct {
+	FrameMS  int     `json:"frame_ms"`
+	Side     int     `json:"side"`
+	Name     string  `json:"name"`
+	Kind     string  `json:"kind"`
+	Start    float64 `json:"start"`
+	Cue      float64 `json:"cue"`
+	Duration float64 `json:"duration"`
+	Delay    int     `json:"delay"`
+	Mode     string  `json:"ref_mode"`
+	Refs     []Ref   `json:"refs"`
+	Result   string  `json:"result"`
+}
+
+var parts []*Part
+
+func save() {
+	b, e := json.MarshalIndent(parts, "", "  ")
+	check(e)
+	check(os.WriteFile(out+"/timeline.json", b, 0600))
+}
+
+var helper *exec.Cmd
+var input io.WriteCloser
+var replies = make(chan string, 512)
+var off int64
+var serial int
+var events = map[int]float64{}
+var failed bool
+var ctx context.Context
+
+func until(kind string) string {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case line, ok := <-replies:
+			if !ok {
+				return ""
+			}
+			fmt.Fprintf(logf, "%.8f helper %s\n", now(), line)
+			if strings.HasPrefix(line, kind) {
+				return line
+			}
+			if strings.HasPrefix(line, "E ") {
+				var id, valid int
+				var cb, h, k int64
+				if n, _ := fmt.Sscanf(line, "E %d %d %d %d %d", &id, &cb, &h, &k, &valid); n == 5 && valid == 1 {
+					events[id] = float64(h+off)/1e9 + float64(k)/48000
+				} else {
+					failed = true
+				}
+			} else if strings.HasPrefix(line, "ERR") {
+				failed = true
+				return ""
+			}
+		case <-timer.C:
+			return ""
+		case <-ctx.Done():
+			return ""
+		}
+	}
+}
+func syncClock() bool {
+	best := int64(1 << 60)
+	var value int64
+	for i := 0; i < 20; i++ {
+		a := time.Since(origin).Nanoseconds()
+		fmt.Fprintln(input, "P")
+		line := until("P ")
+		b := time.Since(origin).Nanoseconds()
+		var mach int64
+		if _, e := fmt.Sscanf(line, "P %d", &mach); e != nil {
+			return false
+		}
+		if b-a < best {
+			best = b - a
+			value = (a+b)/2 - mach
+		}
+	}
+	log("clock offset_ns=%d min_rtt_ns=%d", value, best)
+	if off == 0 {
+		off = value
+	} else {
+		log("clock residual_ns=%d", value-off)
+		if math.Abs(float64(value-off)) > 500000 {
+			failed = true
+		}
+	}
+	return true
+}
+func initHelper() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	log("检查开发工具与 macOS SDK…")
+	d, e := exec.CommandContext(ctx, "/usr/bin/xcode-select", "-p").Output()
+	if e != nil {
+		return false
+	}
+	cl := strings.TrimSpace(string(d)) + "/usr/bin/clang"
+	if _, e = os.Stat(cl); e != nil {
+		cl = strings.TrimSpace(string(d)) + "/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"
+	}
+	if _, e = os.Stat(cl); e != nil {
+		return false
+	}
+	c, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	tmp, e := os.MkdirTemp("", "hmref")
+	if e != nil {
+		return false
+	}
+	defer os.RemoveAll(tmp)
+	sdk, e := exec.CommandContext(c, "/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path").Output()
+	if e != nil || strings.TrimSpace(string(sdk)) == "" {
+		return false
+	}
+	cc := exec.CommandContext(c, cl, "-isysroot", strings.TrimSpace(string(sdk)), "-O2", "-std=c11", "ref.c", "-framework", "AudioToolbox", "-framework", "AudioUnit", "-framework", "CoreAudio", "-framework", "CoreFoundation", "-o", tmp+"/ref")
+	cc.Stderr = logf
+	log("编译原生参考，最多 30 秒…")
+	if err := cc.Run(); err != nil {
+		log("参考编译失败 %v", err)
+		return false
+	}
+	helper = exec.CommandContext(ctx, tmp+"/ref")
+	helper.Stderr = logf
+	input, e = helper.StdinPipe()
+	if e != nil {
+		return false
+	}
+	r, e := helper.StdoutPipe()
+	if e != nil {
+		return false
+	}
+	if helper.Start() != nil {
+		return false
+	}
+	go func() {
+		defer close(replies)
+		s := bufio.NewScanner(r)
+		for s.Scan() {
+			replies <- s.Text()
+		}
+	}()
+	return until("READY") != "" && syncClock()
+}
+
+type tone struct {
+	id       int
+	t        float64
+	freq, ms int
+}
+
+func pulse(t float64, h, ms int) tone { serial++; return tone{serial, t, h, ms} }
+func sendTones(ts []tone) bool {
+	for _, a := range ts {
+		fmt.Fprintf(input, "A %d %d %d %d\n", a.id, int64(a.t*1e9)-off, a.freq, a.ms)
+		if until("OK") == "" {
+			return false
+		}
+	}
+	return true
+}
+
+var native bool
+var lab bool
+var ips []string
+
+func playback(ts []tone) string {
+	if lab {
+		return "simulation"
+	}
+	if !sendTones(ts) {
+		failed = true
+		return "missing"
+	}
+	return "coreaudio"
+}
+
+func stage(name, kind string, delay int, secs float64, side int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	log("Running %s %d ms / %.1f s", name, delay, secs)
+	sub, kill := context.WithTimeout(ctx, time.Duration((secs+20)*1e9))
+	defer kill()
+	dirs := []string{name}
+	assets := []string{kind}
+	frame := "20"
+	if kind == "dual" {
+		dirs = []string{name + "L", name + "R"}
+		assets = []string{"left", "right"}
+	}
+	if kind == "single10" {
+		frame = "10"
+	}
+	ended := make(chan error, 2)
+	for i, d := range dirs {
+		dir := out + "/" + d
+		check(os.Mkdir(dir, 0700))
+		args := []string{"-ip", ips[side+i], "-delay", strconv.Itoa(delay), "-frame-ms", frame, "-opuspack", "assets/" + assets[i] + ".opuspack", "-evidence", dir + "/evidence", "-p20-dir", dir, "-p20-limit", strconv.Itoa(int(math.Round(secs*1000)) / mustInt(frame))}
+		if lab {
+			args = append(args, "-port", strconv.Itoa(18421+side+i), "-dev-root", "gate/rx"+strconv.Itoa(side+i)+"/generated_root_cast_receiver.crt")
+		}
+		c := exec.CommandContext(sub, "./probe", args...)
+		f, e := os.Create(dir + "/console")
+		check(e)
+		c.Stdout = f
+		c.Stderr = f
+		err := c.Start()
+		f.Close()
+		if err != nil {
+			log("%s 启动 probe 失败 %v", d, err)
+			return false
+		}
+		go func() { ended <- c.Wait() }()
+	}
+	untilReady := now() + 11
+	for _, d := range dirs {
+		for {
+			if _, e := os.Stat(out + "/" + d + "/ready"); e == nil {
+				break
+			}
+			select {
+			case e := <-ended:
+				log("%s setup failed %v", d, e)
+				return false
+			case <-sub.Done():
+				return false
+			case <-time.After(time.Millisecond * 10):
+			}
+			if now() > untilReady {
+				log("timeout %s ready", d)
+				return false
+			}
+		}
+	}
+	start := now() + 1.4
+	if kind == "long" {
+		start += .8
+	}
+
+	part := &Part{mustInt(frame), side, name, kind, start, start - 1.1, secs, delay, "none", []Ref{}, "pending"}
+	{
+		ts := []tone{}
+		for i := 0; i < 3; i++ {
+			ts = append(ts, pulse(part.Cue+float64(i)*.25, 900, 50))
+		}
+		if kind != "dual" {
+			for w := 0; float64(w) < secs; w += 5 {
+				if w%15 != 0 && w != 50 && w != 55 && w != 65 {
+					continue
+				}
+				for j := 2; j <= 6; j++ {
+					t := float64(w + j)
+					if t+.1 >= secs {
+						continue
+					}
+					a := pulse(start+t-.15, 1300, 10)
+					ts = append(ts, a)
+					part.Refs = append(part.Refs, Ref{t, a.t, a.id})
+				}
+			}
+		}
+		part.Mode = playback(ts)
+		parts = append(parts, part)
+		save()
+	}
+	if failed {
+		return false
+	}
+	sample := time.Now()
+	planned := sample.UnixNano() + at(start).Sub(sample).Nanoseconds()
+	log("%s start_unix_ns=%d start_rel=%.9f", name, planned, start)
+	for _, d := range dirs {
+		path := out + "/" + d + "/start"
+		check(os.WriteFile(path+".tmp", []byte(strconv.FormatInt(planned, 10)), 0600))
+		check(os.Rename(path+".tmp", path))
+	}
+	ok := true
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for left := len(dirs); left > 0; {
+		select {
+		case <-ticker.C:
+			info, err := os.Stat(out + "/" + dirs[0] + "/send.csv")
+			if err == nil {
+				log("%s 进度 %.0f / %.0f 秒，发送日志 %d B", name, math.Max(0, now()-start), secs, info.Size())
+			}
+		case e := <-ended:
+			left--
+			if e != nil {
+				log("%s failed %v", name, e)
+				ok = false
+				kill()
+			}
+		}
+	}
+	if native {
+		fmt.Fprintln(input, "P")
+		if until("P ") == "" {
+			failed = true
+		}
+		if !ok {
+			fmt.Fprintln(input, "X")
+			if until("OK") == "" {
+				failed = true
+			}
+		}
+		for j, r := range part.Refs {
+			if t, found := events[r.ID]; found {
+				part.Refs[j].Present = t
+			} else if ok || start+r.T < now()-.1 {
+				part.Mode = "missing"
+			}
+		}
+	}
+	if !ok {
+		part.Duration = math.Max(0, math.Min(now()-start, secs))
+		part.Result = "failed"
+		for len(part.Refs) > 0 && part.Refs[len(part.Refs)-1].T+.1 >= part.Duration {
+			part.Refs = part.Refs[:len(part.Refs)-1]
+		}
+	} else {
+		part.Result = "completed"
+	}
+	save()
+	return ok
+}
+func mustInt(s string) int { n, e := strconv.Atoi(s); check(e); return n }
+func auxiliary() func() {
+	// The optional microphone outputs tone levels only.
+	c, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	tmp, e := os.MkdirTemp("", "p21mic")
+	if e != nil {
+		log("麦克风临时目录不可用 %v", e)
+		return nil
+	}
+	defer os.RemoveAll(tmp)
+	cc := exec.CommandContext(c, "/usr/bin/xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "5", "-O", "mic.swift", "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", "mic.plist", "-o", tmp+"/mic")
+	cc.Stderr = logf
+	if cc.Run() != nil {
+		return nil
+	}
+	proc := exec.CommandContext(ctx, tmp+"/mic", out+"/mic.csv")
+	proc.Stderr = logf
+	stdin, e := proc.StdinPipe()
+	if e != nil {
+		return nil
+	}
+	stdout, e := proc.StdoutPipe()
+	if e != nil || proc.Start() != nil {
+		return nil
+	}
+	line := make(chan string, 1)
+	go func() { b := bufio.NewReader(stdout); s, _ := b.ReadString('\n'); line <- s; io.Copy(io.Discard, b) }()
+	select {
+	case s := <-line:
+		if strings.HasPrefix(s, "READY") {
+			log("mic %s", strings.TrimSpace(s))
+			return func() {
+				fmt.Fprintln(stdin, "Q")
+				stdin.Close()
+				if e := proc.Wait(); e != nil {
+					log("麦克风记录不完整 %v", e)
+				}
+			}
+		}
+	case <-c.Done():
+	}
+	proc.Process.Kill()
+	proc.Wait()
+	return nil
+}
+func watchNetwork(c context.Context, ip string, path string, done chan<- bool) {
+	defer func() { done <- true }()
+	f, e := os.Create(path)
+	if e != nil {
+		return
+	}
+	defer f.Close()
+	p := exec.CommandContext(c, "/sbin/ping", "-n", "-i", "1", ip)
+	p.Stderr = f
+	pipe, e := p.StdoutPipe()
+	if e != nil || p.Start() != nil {
+		fmt.Fprintln(f, "ping unavailable")
+		return
+	}
+	sc := bufio.NewScanner(pipe)
+	for sc.Scan() {
+		fmt.Fprintf(f, "%.6f %s\n", now(), sc.Text())
+	}
+	p.Wait()
+}
+
+func preflight() bool {
+	log("预检约 2 分钟，先不要录音。请听 Mac 和音箱是否出声。")
+	type trial struct {
+		name, kind           string
+		delay, seconds, side int
+	}
+	checks := []trial{{"check_L10", "single10", 40, 8, 0}}
+	if len(ips) == 2 {
+		checks = append(checks, trial{"check_R", "single", 40, 8, 1}, trial{"check_dual", "dual", 40, 7, 0})
+	}
+	checks = append(checks, trial{"check_long", "long", 30, 72, 0})
+	for _, q := range checks {
+		if !stage(q.name, q.kind, q.delay, float64(q.seconds), q.side) || failed {
+			return false
+		}
+		part := parts[len(parts)-1]
+		if !lab && (part.Mode != "coreaudio" || !syncClock() || failed) {
+			log("%s 缺少有效参考事件或时钟不稳", q.name)
+			return false
+		}
+		dirs := []string{q.name}
+		if q.kind == "dual" {
+			dirs = []string{q.name + "L", q.name + "R"}
+		}
+		for _, dir := range dirs {
+			data, err := os.ReadFile(out + "/" + dir + "/evidence")
+			if err != nil {
+				log("%s 证据读取失败 %v", dir, err)
+				return false
+			}
+			played, late := -1, -1
+			for _, word := range strings.Fields(string(data)) {
+				fmt.Sscanf(word, "event_play_unique_frames=%d", &played)
+				fmt.Sscanf(word, "event_play_delay_positive_frames=%d", &late)
+			}
+			expected := q.seconds * 1000 / part.FrameMS
+			log("%s 播放回报 %d/%d，正迟到 %d", dir, played, expected, late)
+			if played <= 0 || !strings.Contains(string(data), "result ok") {
+				log("%s 没有有效播放回报", dir)
+				return false
+			}
+			if played < expected || late > 0 {
+				log("存在迟到或反馈缺报，保留本次记录。")
+			}
+		}
+	}
+	check(os.Rename(out+"/timeline.json", out+"/preflight.json"))
+	parts = nil
+	return true
+}
+func main() {
+	var cancel context.CancelFunc
+	interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel = context.WithDeadline(interrupt, at(2100))
+	defer cancel()
+	args := os.Args[1:]
+	mic := len(args) > 0 && args[0] == "--mic"
+	if mic {
+		args = args[1:]
+	}
+	lab = runtime.GOOS == "linux" && len(args) > 0 && args[0] == "--lab"
+	if lab {
+		ips = []string{"127.0.0.1", "127.0.0.1"}
+	} else {
+		if len(args) < 1 || len(args) > 2 {
+			fmt.Println("用法：./run [--mic] 左箱IPv4 [右箱IPv4]")
+			os.Exit(2)
+		}
+		for _, a := range args {
+			ip := net.ParseIP(a)
+			if ip == nil || ip.To4() == nil || !ip.IsPrivate() {
+				panic("请填写音箱的局域网 IPv4 地址")
+			}
+		}
+		if len(args) == 2 && args[0] == args[1] {
+			panic("双机地址不能相同")
+		}
+		ips = args
+	}
+	out = "p21-" + time.Now().Format("20060102-150405")
+	check(os.Mkdir(out, 0700))
+	var e error
+	logf, e = os.Create(out + "/session.log")
+	check(e)
+	log("保持低音量，测试会中断当前播放。只使用自己的音箱。")
+	if !lab {
+		for _, ip := range ips {
+			begin := now()
+			conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip, "8009"), 3*time.Second)
+			if err != nil {
+				log("音箱 %s 的 Cast 端口不可达，请检查 IP 和局域网。", ip)
+				os.Exit(1)
+			}
+			log("Cast TCP connect %.3f ms", (now()-begin)*1000)
+			conn.Close()
+		}
+	}
+	var finishMic func()
+	if mic && !lab {
+		log("编译麦克风助手并请求授权，最多 60 秒。仅保存五个频率的强度和时间。")
+		finishMic = auxiliary()
+		if finishMic == nil {
+			log("麦克风辅助不可用，仍要求原生输出和手机录音。")
+		}
+	}
+	native = initHelper()
+	if native && !lab {
+		a := pulse(now()+.35, 1300, 10)
+		native = sendTones([]tone{a})
+		time.Sleep(time.Until(at(a.t + .3)))
+		if native {
+			fmt.Fprintln(input, "P")
+			native = until("P ") != "" && events[a.id] > 0 && !failed
+		}
+		if native {
+			log("原生参考输出时间戳通过，事件偏差 %.3f ms", (events[a.id]-a.t)*1000)
+		}
+	}
+	if !native && !lab {
+		if helper != nil && helper.Process != nil {
+			helper.Process.Kill()
+			helper.Wait()
+		}
+		if finishMic != nil {
+			finishMic()
+		}
+		log("原生参考未就绪，已停止。请回传 %s/session.log，无需录音。", out)
+		os.Exit(1)
+	}
+
+	if !preflight() {
+		log("预检未通过，请勿录音。保留窗口并回传诊断包。")
+		cancel()
+		os.Exit(1)
+	}
+	if finishMic != nil {
+		if f, err := os.Stat(out + "/mic.csv"); err != nil || f.Size() < 1024 {
+			log("警告：麦克风辅助没有足够数据。以手机录音为准。")
+		} else {
+			log("麦克风辅助文件已有数据，仍需手机录音。")
+		}
+	}
+	log("预检通过。")
+	if lab && len(args) > 1 && args[1] == "check" {
+		return
+	}
+	if !lab {
+		fmt.Println("确认 Mac 和所测音箱均出声，若无声按 Ctrl+C。")
+		fmt.Println("请在 3 分钟内操作。请固定手机，尽量与 Mac 和两箱等距，开启勿扰并开始录音，按回车。约 21 分钟，保持开盖，避开私人谈话。")
+		ready := make(chan bool, 1)
+		go func() { _, e := bufio.NewReader(os.Stdin).ReadString('\n'); ready <- e == nil }()
+		select {
+		case ok := <-ready:
+			if !ok {
+				os.Exit(1)
+			}
+		case <-time.After(180 * time.Second):
+			fmt.Println("等待超时，未启动声学测量")
+			os.Exit(1)
+		case <-ctx.Done():
+			os.Exit(1)
+		}
+	}
+	netCtx, netCancel := context.WithCancel(ctx)
+	done := make(chan bool, 2)
+	if !lab {
+		for i, ip := range ips {
+			go watchNetwork(netCtx, ip, fmt.Sprintf("%s/network%d.log", out, i), done)
+		}
+	}
+	incomplete := false
+	run := func(name, kind string, d, secs, side int) {
+		if failed || ctx.Err() != nil {
+			incomplete = true
+			return
+		}
+		if !stage(name, kind, d, float64(secs), side) {
+			incomplete = true
+			return
+		}
+		if !lab && (parts[len(parts)-1].Mode != "coreaudio" || !syncClock()) {
+			failed = true
+		}
+	}
+	for _, d := range []int{20, 40, 30, 60} {
+		if d == 40 {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		for _, kind := range []string{"single", "single10"} {
+			run(fmt.Sprintf("L_%s_%d", kind, d), kind, d, 8, 0)
+		}
+	}
+	run("L_repeat20", "single", 20, 8, 0)
+	if len(ips) == 2 {
+		for _, d := range []int{20, 40} {
+			run(fmt.Sprintf("R_single_%d", d), "single", d, 8, 1)
+		}
+		for i := 1; i <= 3; i++ {
+			run(fmt.Sprintf("d%d", i), "dual", 40, 7, 0)
+		}
+	}
+	for _, d := range []int{20, 30, 40} {
+		secs := 210
+		if d == 40 {
+			secs = 630
+		}
+		if lab && len(args) > 1 {
+			secs = mustInt(args[1])
+		}
+		run(fmt.Sprintf("long%d", d), "long", d, secs, 0)
+	}
+	netCancel()
+	if !lab {
+		for range ips {
+			<-done
+		}
+	}
+	if native && !syncClock() {
+		failed = true
+	}
+	if failed {
+		for _, p := range parts {
+			if p.Mode == "coreaudio" {
+				p.Mode = "clock_uncertain"
+			}
+		}
+		save()
+	}
+	base := now() + .3
+	playback([]tone{pulse(base, 900, 50), pulse(base+.25, 900, 50)})
+	time.Sleep(time.Until(at(base + .7)))
+
+	if native {
+		fmt.Fprintln(input, "Q")
+		input.Close()
+		helper.Wait()
+	}
+	if finishMic != nil {
+		finishMic()
+	}
+	log("结束，请停止手机录音。正在打包，请等候文件名显示。")
+	check(logf.Close())
+	bundle := "p21-bundle.tar.gz"
+	if _, err := os.Stat(bundle); err == nil {
+		bundle = out + "-bundle.tar.gz"
+	}
+	check(exec.Command("/usr/bin/tar", "-czf", bundle, "-C", out, ".").Run())
+	if failed {
+		fmt.Println("本次参考无效，请回传", bundle)
+		os.Exit(1)
+	}
+	if incomplete {
+		fmt.Println("有阶段未完成，请回传", bundle, "和手机原始录音。")
+		os.Exit(1)
+	}
+	fmt.Println("请分别回传 " + bundle + " 和手机原始 M4A。若方便，附手机到 Mac 和各音箱的大致距离。")
+}

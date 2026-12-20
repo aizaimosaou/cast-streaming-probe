@@ -1,0 +1,270 @@
+[
+  {
+    "name": "s1",
+    "kind": "single",
+    "start": 23.156518958,
+    "cue": 22.056518957999998,
+    "duration": 8,
+    "delay": 20,
+    "ref_mode": "afplay",
+    "refs": [
+      {
+        "t": 2,
+        "present": 25.006518958,
+        "id": 4
+      },
+      {
+        "t": 3,
+        "present": 26.006518958,
+        "id": 5
+      },
+      {
+        "t": 4,
+        "present": 27.006518958,
+        "id": 6
+      },
+      {
+        "t": 5,
+        "present": 28.006518958,
+        "id": 7
+      },
+      {
+        "t": 6,
+        "present": 29.006518958,
+        "id": 8
+      }
+    ],
+    "result": "completed"
+  },
+  {
+    "name": "s2",
+    "kind": "single",
+    "start": 33.003559625,
+    "cue": 31.903559625,
+    "duration": 8,
+    "delay": 40,
+    "ref_mode": "afplay",
+    "refs": [
+      {
+        "t": 2,
+        "present": 34.853559625,
+        "id": 12
+      },
+      {
+        "t": 3,
+        "present": 35.853559625,
+        "id": 13
+      },
+      {
+        "t": 4,
+        "present": 36.853559625,
+        "id": 14
+      },
+      {
+        "t": 5,
+        "present": 37.853559625,
+        "id": 15
+      },
+      {
+        "t": 6,
+        "present": 38.853559625,
+        "id": 16
+      }
+    ],
+    "result": "completed"
+  },
+  {
+    "name": "s3",
+    "kind": "single",
+    "start": 42.916825708,
+    "cue": 41.816825707999996,
+    "duration": 8,
+    "delay": 20,
+    "ref_mode": "afplay",
+    "refs": [
+      {
+        "t": 2,
+        "present": 44.766825708,
+        "id": 20
+      },
+      {
+        "t": 3,
+        "present": 45.766825708,
+        "id": 21
+      },
+      {
+        "t": 4,
+        "present": 46.766825708,
+        "id": 22
+      },
+      {
+        "t": 5,
+        "present": 47.766825708,
+        "id": 23
+      },
+      {
+        "t": 6,
+        "present": 48.766825708,
+        "id": 24
+      }
+    ],
+    "result": "completed"
+  },
+  {
+    "name": "d1",
+    "kind": "dual",
+    "start": 54.076184,
+    "cue": 52.976183999999996,
+    "duration": 7,
+    "delay": 40,
+    "ref_mode": "afplay",
+    "refs": [],
+    "result": "completed"
+  },
+  {
+    "name": "d2",
+    "kind": "dual",
+    "start": 62.953197208,
+    "cue": 61.853197208,
+    "duration": 7,
+    "delay": 40,
+    "ref_mode": "afplay",
+    "refs": [],
+    "result": "completed"
+  },
+  {
+    "name": "d3",
+    "kind": "dual",
+    "start": 71.847131958,
+    "cue": 70.74713195800001,
+    "duration": 24,
+    "delay": 40,
+    "ref_mode": "afplay",
+    "refs": [],
+    "result": "completed"
+  },
+  {
+    "name": "long20",
+    "kind": "long",
+    "start": 97.752115583,
+    "cue": 96.65211558300001,
+    "duration": 140.01488799999998,
+    "delay": 20,
+    "ref_mode": "afplay",
+    "refs": [
+      {
+        "t": 2,
+        "present": 99.602115583,
+        "id": 37
+      },
+      {
+        "t": 3,
+        "present": 100.602115583,
+        "id": 38
+      },
+      {
+        "t": 4,
+        "present": 101.602115583,
+        "id": 39
+      },
+      {
+        "t": 5,
+        "present": 102.602115583,
+        "id": 40
+      },
+      {
+        "t": 6,
+        "present": 103.602115583,
+        "id": 41
+      }
+    ],
+    "result": "failed"
+  },
+  {
+    "name": "long40",
+    "kind": "long",
+    "start": 240.92475829100002,
+    "cue": 239.82475829100002,
+    "duration": 746,
+    "delay": 40,
+    "ref_mode": "afplay",
+    "refs": [
+      {
+        "t": 2,
+        "present": 242.774758291,
+        "id": 60
+      },
+      {
+        "t": 3,
+        "present": 243.774758291,
+        "id": 61
+      },
+      {
+        "t": 4,
+        "present": 244.774758291,
+        "id": 62
+      },
+      {
+        "t": 5,
+        "present": 245.774758291,
+        "id": 63
+      },
+      {
+        "t": 6,
+        "present": 246.774758291,
+        "id": 64
+      },
+      {
+        "t": 302,
+        "present": 542.774758291,
+        "id": 65
+      },
+      {
+        "t": 303,
+        "present": 543.774758291,
+        "id": 66
+      },
+      {
+        "t": 304,
+        "present": 544.774758291,
+        "id": 67
+      },
+      {
+        "t": 305,
+        "present": 545.774758291,
+        "id": 68
+      },
+      {
+        "t": 306,
+        "present": 546.774758291,
+        "id": 69
+      },
+      {
+        "t": 602,
+        "present": 842.774758291,
+        "id": 70
+      },
+      {
+        "t": 603,
+        "present": 843.774758291,
+        "id": 71
+      },
+      {
+        "t": 604,
+        "present": 844.774758291,
+        "id": 72
+      },
+      {
+        "t": 605,
+        "present": 845.774758291,
+        "id": 73
+      },
+      {
+        "t": 606,
+        "present": 846.774758291,
+        "id": 74
+      }
+    ],
+    "result": "completed"
+  }
+]

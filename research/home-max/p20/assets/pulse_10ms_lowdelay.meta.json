@@ -1,0 +1,62 @@
+{
+  "sample_rate": 48000,
+  "channels": 2,
+  "frame_samples": 480,
+  "frame_ms": 10,
+  "frames": 1200,
+  "application": "OPUS_APPLICATION_RESTRICTED_LOWDELAY",
+  "opus_get_lookahead_samples": 120,
+  "opus_get_lookahead_ms": 2.5,
+  "anchors": [
+    {
+      "frame": 200,
+      "nominal_sample": 96000,
+      "n_in": 96080,
+      "n_dec": 96200,
+      "delta_samples": 120,
+      "delta_ms": 2.5,
+      "pk_in": 5975,
+      "pk_dec": 5967
+    },
+    {
+      "frame": 400,
+      "nominal_sample": 192000,
+      "n_in": 192080,
+      "n_dec": 192200,
+      "delta_samples": 120,
+      "delta_ms": 2.5,
+      "pk_in": 5975,
+      "pk_dec": 5967
+    },
+    {
+      "frame": 600,
+      "nominal_sample": 288000,
+      "n_in": 288080,
+      "n_dec": 288200,
+      "delta_samples": 120,
+      "delta_ms": 2.5,
+      "pk_in": 5975,
+      "pk_dec": 5966
+    },
+    {
+      "frame": 800,
+      "nominal_sample": 384000,
+      "n_in": 384080,
+      "n_dec": 384200,
+      "delta_samples": 120,
+      "delta_ms": 2.5,
+      "pk_in": 5975,
+      "pk_dec": 5966
+    },
+    {
+      "frame": 1000,
+      "nominal_sample": 480000,
+      "n_in": 480080,
+      "n_dec": 480200,
+      "delta_samples": 120,
+      "delta_ms": 2.5,
+      "pk_in": 5975,
+      "pk_dec": 5997
+    }
+  ]
+}

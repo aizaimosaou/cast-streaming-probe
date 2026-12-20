@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.homemax.p21mic</string>
+<key>CFBundleName</key><string>P21 Mic</string>
+<key>NSMicrophoneUsageDescription</key><string>测量 Home Max 测试音到达时间，仅保存五个频率的强度及时间戳，不保存麦克风录音。</string>
+</dict></plist>

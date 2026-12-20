@@ -1,0 +1,86 @@
+clicks experimental=true absolute_latency=false ref_hz=1300 cast_hz=2000 onset_analyzer=v2
+start run=1 delay_ms=400 adaptive=false development_root=false sr=on sr_interval_ms=500
+device_auth result=ok trust=production policy=audio_only hash=sha256 chain=3
+auth verified=true
+connected device_auth=ok policy=audio_only
+receiver_volume level=0.10000000149011612 muted=0 low=1
+receiver_status request_id=1
+app_launched app_id=85CDB22F session_id_present=1 transport_id_present=1
+offer_target targetDelay=400
+offer_verified pure_audio=1 audio_streams=1 video_streams=0
+offer_extension requested=0 emitted=0 rtpExtensions_present=0 adaptive_playout_delay=0
+answer send_indexes=0 constraints_audio_maxDelay=missing rtpExtensions_present=1 adaptive_playout_delay=0
+source packets=600 rtp_step=960 first_rtp=0 last_rtp=575040
+reference player=afplay hz=1300 cast_hz=2000 markers=5 target_ms=400
+click frame=100 target_ms=400 send_late_us=541
+click frame=200 target_ms=400 send_late_us=739
+click frame=300 target_ms=400 send_late_us=1194
+click frame=400 target_ms=400 send_late_us=1155
+click frame=500 target_ms=400 send_late_us=1185
+send_complete enqueued=600 in_flight=0
+media_rtcp checkpoint_reports=600 delay_first_ms=400 delay_last_ms=400 delay_min_ms=400 delay_max_ms=400 retransmits=0 rtt_available=1 rtt_samples=24 rtt_us=13965 first_feedback_ms=6 max_feedback_gap_ms=34 delay_changes=0 delay_changes_listed=0 delay_changes_first16=none elapsed_ms=11998 unacked_frames=0 event_total_frames=600 event_play_unique_frames=600 event_decode_unique_frames=600 event_packet_unique_frames=600 event_ack_unique_frames=600 event_play_duplicates=0 event_play_delay_min_ms=0 event_play_delay_max_ms=0 event_play_delay_p95_ms=0 event_play_delay_positive_frames=0
+heartbeat pongs=3
+result ok protocol_only=true
+start run=2 delay_ms=100 adaptive=false development_root=false sr=on sr_interval_ms=500
+device_auth result=ok trust=production policy=audio_only hash=sha256 chain=3
+auth verified=true
+connected device_auth=ok policy=audio_only
+receiver_volume level=0.10000000149011612 muted=0 low=1
+receiver_status request_id=1
+app_launched app_id=85CDB22F session_id_present=1 transport_id_present=1
+offer_target targetDelay=100
+offer_verified pure_audio=1 audio_streams=1 video_streams=0
+offer_extension requested=0 emitted=0 rtpExtensions_present=0 adaptive_playout_delay=0
+answer send_indexes=0 constraints_audio_maxDelay=missing rtpExtensions_present=1 adaptive_playout_delay=0
+source packets=600 rtp_step=960 first_rtp=0 last_rtp=575040
+click frame=100 target_ms=100 send_late_us=1419
+click frame=200 target_ms=100 send_late_us=1444
+click frame=300 target_ms=100 send_late_us=1144
+click frame=400 target_ms=100 send_late_us=1332
+click frame=500 target_ms=100 send_late_us=1069
+send_complete enqueued=600 in_flight=0
+media_rtcp checkpoint_reports=600 delay_first_ms=100 delay_last_ms=100 delay_min_ms=100 delay_max_ms=100 retransmits=0 rtt_available=1 rtt_samples=24 rtt_us=8758 first_feedback_ms=18 max_feedback_gap_ms=35 delay_changes=0 delay_changes_listed=0 delay_changes_first16=none elapsed_ms=11998 unacked_frames=0 event_total_frames=600 event_play_unique_frames=600 event_decode_unique_frames=600 event_packet_unique_frames=600 event_ack_unique_frames=600 event_play_duplicates=0 event_play_delay_min_ms=0 event_play_delay_max_ms=0 event_play_delay_p95_ms=0 event_play_delay_positive_frames=0
+heartbeat pongs=4
+result ok protocol_only=true
+start run=3 delay_ms=100 adaptive=false development_root=false sr=on sr_interval_ms=500
+device_auth result=ok trust=production policy=audio_only hash=sha256 chain=3
+auth verified=true
+connected device_auth=ok policy=audio_only
+receiver_volume level=0.10000000149011612 muted=0 low=1
+receiver_status request_id=1
+app_launched app_id=85CDB22F session_id_present=1 transport_id_present=1
+offer_target targetDelay=100
+offer_verified pure_audio=1 audio_streams=1 video_streams=0
+offer_extension requested=0 emitted=0 rtpExtensions_present=0 adaptive_playout_delay=0
+answer send_indexes=0 constraints_audio_maxDelay=missing rtpExtensions_present=1 adaptive_playout_delay=0
+source packets=600 rtp_step=960 first_rtp=0 last_rtp=575040
+click frame=100 target_ms=100 send_late_us=1266
+click frame=200 target_ms=100 send_late_us=1166
+click frame=300 target_ms=100 send_late_us=1296
+click frame=400 target_ms=100 send_late_us=621
+click frame=500 target_ms=100 send_late_us=1248
+send_complete enqueued=600 in_flight=0
+media_rtcp checkpoint_reports=600 delay_first_ms=100 delay_last_ms=100 delay_min_ms=100 delay_max_ms=100 retransmits=0 rtt_available=1 rtt_samples=24 rtt_us=10564 first_feedback_ms=15 max_feedback_gap_ms=30 delay_changes=0 delay_changes_listed=0 delay_changes_first16=none elapsed_ms=11999 unacked_frames=0 event_total_frames=600 event_play_unique_frames=600 event_decode_unique_frames=600 event_packet_unique_frames=600 event_ack_unique_frames=600 event_play_duplicates=0 event_play_delay_min_ms=0 event_play_delay_max_ms=0 event_play_delay_p95_ms=0 event_play_delay_positive_frames=0
+heartbeat pongs=4
+result ok protocol_only=true
+start run=4 delay_ms=400 adaptive=false development_root=false sr=on sr_interval_ms=500
+device_auth result=ok trust=production policy=audio_only hash=sha256 chain=3
+auth verified=true
+connected device_auth=ok policy=audio_only
+receiver_volume level=0.10000000149011612 muted=0 low=1
+receiver_status request_id=1
+app_launched app_id=85CDB22F session_id_present=1 transport_id_present=1
+offer_target targetDelay=400
+offer_verified pure_audio=1 audio_streams=1 video_streams=0
+offer_extension requested=0 emitted=0 rtpExtensions_present=0 adaptive_playout_delay=0
+answer send_indexes=0 constraints_audio_maxDelay=missing rtpExtensions_present=1 adaptive_playout_delay=0
+source packets=600 rtp_step=960 first_rtp=0 last_rtp=575040
+click frame=100 target_ms=400 send_late_us=901
+click frame=200 target_ms=400 send_late_us=1192
+click frame=300 target_ms=400 send_late_us=1375
+click frame=400 target_ms=400 send_late_us=1278
+click frame=500 target_ms=400 send_late_us=1057
+send_complete enqueued=600 in_flight=0
+media_rtcp checkpoint_reports=601 delay_first_ms=400 delay_last_ms=400 delay_min_ms=400 delay_max_ms=400 retransmits=0 rtt_available=1 rtt_samples=24 rtt_us=15529 first_feedback_ms=15 max_feedback_gap_ms=62 delay_changes=0 delay_changes_listed=0 delay_changes_first16=none elapsed_ms=11998 unacked_frames=0 event_total_frames=600 event_play_unique_frames=600 event_decode_unique_frames=600 event_packet_unique_frames=600 event_ack_unique_frames=600 event_play_duplicates=0 event_play_delay_min_ms=0 event_play_delay_max_ms=0 event_play_delay_p95_ms=0 event_play_delay_positive_frames=0
+heartbeat pongs=4
+result ok protocol_only=true

@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cast · Click timing (v3 Onset)</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.6 system-ui,sans-serif;color:#122943;background:#f2f6fa;margin:0}
+main{max-width:780px;margin:6vh auto;padding:0 20px}h1{font-size:clamp(26px,5vw,40px);line-height:1.2;margin:10px 0}small{color:#47617c}b{color:#007b70}section{background:white;border:1px solid #dce4ed;border-radius:18px;padding:24px;margin:22px 0}label,button{background:#134871;color:white;padding:11px 19px;border-radius:10px;display:inline-block;cursor:pointer;font:inherit;border:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 monospace}#summary{font-weight:650;font-size:21px;color:#067369}input{max-width:100%}
+</style>
+<main><small>CAST STREAMING PROBE　 /　 ACOUSTIC LAB 03 (ONSET + MULTI-CH)</small>
+<h1>Click timing · 多档录音分析 v3</h1>
+<p>Supports both unified-frequency reference clicks (1300 Hz × N rounds, recommended to cancel PC DSP/room frequency bias) and legacy dual-frequency clicks (800 Hz → 1300 Hz). Uses multi-channel envelope energy merging and first-arrival onset detection to avoid stereo phase cancellation and reject room reflections.</p>
+<section><b>默认 400 ms → 100 ms · 其他档序请先填写，再选录音（支持最长 240 秒）</b><p>选择一份同时录到电脑和音箱的完整录音（建议 WAV / M4A）。文件仅在本机浏览器分析。</p>
+<p><input id="order" type="text" size="38" placeholder="可选档序 / delay order: 100,60,40,20,40,60,100（留空默认 400,100）"></p>
+<input id="pick" type="file" accept="audio/*,.m4a,.wav,.mp3,.ogg,.webm"><div id="summary" role="status"></div><pre id="detail"></pre></section>
+<p>Δ = median gap at 400 ms − median gap at 100 ms. A result near 300 ms supports tracking of the requested change. It does not establish absolute latency.</p>
+<small>时间差按音箱首达沿减电脑首达沿计算。双声道按包络能量合并，避免相位抵消。同频参考可减少频段偏差，仍需独立标定。每档至少识别 3 对才计算。</small></main>
+<script>
+const pick=document.querySelector('#pick'),order=document.querySelector('#order'),title=document.querySelector('#summary'),detail=document.querySelector('#detail')
+function median(a){let s=[...a].sort((x,y)=>x-y);return (s[(s.length-1)>>1]+s[s.length>>1])/2}
+
+function goertzelEnv(x,f,sr=16000,N=160,hop=16){
+ const a=[],c=2*Math.cos(2*Math.PI*f/sr),w=Float64Array.from({length:N},(_,k)=>Math.sin(Math.PI*k/N)**2)
+ for(let i=0;i+N<=x.length;i+=hop){
+  let u=0,v=0
+  for(let k=0;k<N;k++){let z=x[i+k]*w[k]+c*u-v;v=u;u=z}
+  a.push(Math.sqrt(Math.max(0,u*u+v*v-c*u*v)))
+ }
+ return a
+}
+
+// Merge multi-channel envelopes by RMS energy to avoid phase cancellation on dual-mic recordings
+function multiChannelEnv(channels,f,sr=16000,N=160,hop=16){
+ const chs=Array.isArray(channels)?channels:[channels]
+ if(chs.length===1)return goertzelEnv(chs[0],f,sr,N,hop)
+ const envs=chs.map(ch=>goertzelEnv(ch,f,sr,N,hop))
+ const n=envs[0].length,out=new Array(n),inv=1/envs.length
+ for(let i=0;i<n;i++){
+  let s=0
+  for(let c=0;c<envs.length;c++){const v=envs[c][i];s+=v*v}
+  out[i]=Math.sqrt(s*inv)
+ }
+ return out
+}
+
+// Cluster contiguous/nearby (<110ms) above-cut bursts and pick first-arrival onset (20% of cluster peak)
+// Cross-band rejection (peakV > 0.05 * otherBandAtPeak && peakV > 0.002) prevents spectral sidelobe leakage
+// while preserving low-volume recordings (~ -35 dBFS).
+function onsetEvents(env,others){
+ const sorted=[...env].sort((a,b)=>a-b),med=median(env),mx=sorted.at(-1)||0
+ const cap=med>1e-5?med*150:mx*0.12
+ const cut=Math.max(5e-4,Math.min(mx*.12,cap),med*12)
+ const evs=[]
+ for(let i=0;i<env.length;){
+  if(env[i]>cut){
+   let start=i,end=i,peakV=env[i],peakI=i,j=i+1
+   while(j<env.length&&j-end<110){
+    if(env[j]>cut){end=j;if(env[j]>peakV){peakV=env[j];peakI=j}}
+    j++
+   }
+   let otherMax=0
+   for(const oe of others){
+    for(let k=Math.max(0,peakI-5);k<=Math.min(oe.length-1,peakI+5);k++){
+     if(oe[k]>otherMax)otherMax=oe[k]
+    }
+   }
+   if(peakV>0.002&&peakV>otherMax*0.05){
+    const thr=Math.max(med*8,peakV*0.20)
+    let onset=start
+    for(let k=Math.max(0,start-15);k<=peakI;k++){
+     if(env[k]>=thr){onset=k;break}
+    }
+    evs.push({t:onset+5,peakT:peakI+5,v:peakV})
+   }
+   i=end+110
+  }else i++
+ }
+ return evs
+}
+
+function findTrains(evs){
+ // Find non-overlapping 2000ms-spaced trains of length 3..5
+ const candidates=[]
+ for(const start of evs){
+  const seq=[]
+  for(let slot=0;slot<5;slot++){
+   const target=start.t+slot*2000
+   const hits=evs.filter(p=>Math.abs(p.t-target)<=35)
+   if(hits.length){
+    hits.sort((a,b)=>b.v-a.v)
+    seq.push(hits[0])
+   }
+  }
+  if(seq.length>=3){
+   const maxV=Math.max(...evs.map(p=>p.v))||1
+   const score=seq.length*100+seq.reduce((n,p)=>n+p.v,0)/maxV
+   candidates.push({seq,score,start:seq[0].t,end:seq.at(-1).t})
+  }
+ }
+ candidates.sort((a,b)=>b.score-a.score)
+ const picked=[]
+ for(const c of candidates){
+  if(!picked.some(p=>!(c.end+1500<p.start||c.start>p.end+1500))){
+   picked.push(c)
+  }
+ }
+ picked.sort((a,b)=>a.start-b.start)
+ return picked
+}
+
+function pairRound(seq,remote,target){
+ const cands=seq.map(a=>remote.filter(p=>p.t-a.t>=-350&&p.t-a.t<=950).map(p=>({dt:p.t-a.t,v:p.v})))
+ const all=cands.flat()
+ let bestDt=NaN,bestCnt=-1,bestSum=-1
+ for(const c of all){
+  let cnt=0,sum=0
+  for(const arr of cands){
+   let m=0
+   for(const h of arr)if(Math.abs(h.dt-c.dt)<=25&&h.v>m)m=h.v
+   if(m>0){cnt++;sum+=m}
+  }
+  if(cnt>bestCnt||(cnt===bestCnt&&sum>bestSum)){bestCnt=cnt;bestSum=sum;bestDt=c.dt}
+ }
+ const pairs=cands.map(arr=>{
+  const pool=Number.isFinite(bestDt)?arr.filter(h=>Math.abs(h.dt-bestDt)<=25):arr
+  if(!pool.length)return NaN
+  pool.sort((x,y)=>y.v-x.v)
+  return pool[0].dt
+ }).filter(Number.isFinite)
+ if(pairs.length<3||pairs.length>5)throw Error(target+' ms: '+pairs.length+'/5 pairs. 参考音或音箱声不足，请检查音量、回声与录音格式。')
+ const m=median(pairs),mad=median(pairs.map(t=>Math.abs(t-m)))
+ return {target,pairs,m,mad,start:seq[0].t,end:seq.at(-1).t}
+}
+
+function parseOrder(s){
+ const v=s.trim()
+ if(!v)return null
+ const parts=v.split(',').map(x=>x.trim())
+ if(parts.some(x=>!/^\d+$/.test(x)))throw Error('Invalid delay order / 档序格式错误。')
+ const targets=parts.map(Number)
+ if(targets.some(n=>![400,200,100,60,50,40,20].includes(n)))throw Error('Unsupported delay in order / 档序包含不支持的档位。')
+ return targets
+}
+
+function analyze(channels,targets){
+ const chCount=Array.isArray(channels)?channels.length:1
+ const env2000=multiChannelEnv(channels,2000)
+ const env1300=multiChannelEnv(channels,1300)
+ const env800=multiChannelEnv(channels,800)
+ const remote=onsetEvents(env2000,[env800,env1300])
+ const e1300=onsetEvents(env1300,[env800,env2000])
+ const e800=onsetEvents(env800,[env1300,env2000])
+
+ const trains1300=findTrains(e1300)
+ const trains800=findTrains(e800)
+ const chTag=chCount>1?(', '+chCount+'ch RMS'):''
+
+ if(targets){
+  if(trains1300.length!==targets.length)throw Error('Reference segment count mismatch / 参考段数不符: expected '+targets.length+', found '+trains1300.length+' (1300 Hz).')
+  const rounds=trains1300.map((t,i)=>pairRound(t.seq,remote,targets[i]))
+  return {mode:'same-freq (1300 Hz × '+targets.length+', onset'+chTag+')',rounds}
+ }
+ if(trains1300.length>2)throw Error('请填写与录音一致的完整档序 / Enter all targets before selecting the recording.')
+ // Mode 1: Unified 1300 Hz (two separate chronological trains at 1300 Hz, and no valid 800 Hz train)
+ if(trains1300.length>=2 && trains800.length===0){
+  const r1=pairRound(trains1300[0].seq,remote,400)
+  const r2=pairRound(trains1300[1].seq,remote,100)
+  return {mode:'same-freq (1300 Hz × 2, onset'+chTag+')',rounds:[r1,r2]}
+ }
+ // Mode 2: Legacy dual-frequency (800 Hz -> 1300 Hz)
+ if(trains800.length>=1 && trains1300.length>=1){
+  // Pick chronological pair where 800 Hz ends before 1300 Hz starts
+  let chosen=null
+  for(const t8 of trains800){
+   for(const t13 of trains1300){
+    if(t8.end<t13.start){chosen=[t8,t13];break}
+   }
+   if(chosen)break
+  }
+  if(!chosen)throw Error('Check recording order / 未识别出先 400(800Hz) 再 100(1300Hz) 的两个独立段落。')
+  const r1=pairRound(chosen[0].seq,remote,400)
+  const r2=pairRound(chosen[1].seq,remote,100)
+  return {mode:'legacy dual-freq (800→1300 Hz, onset'+chTag+')',rounds:[r1,r2]}
+ }
+ // Fallback: if 1300 Hz had 2 trains even with stray 800 Hz noise
+ if(trains1300.length>=2){
+  const r1=pairRound(trains1300[0].seq,remote,400)
+  const r2=pairRound(trains1300[1].seq,remote,100)
+  return {mode:'same-freq (1300 Hz × 2, onset'+chTag+')',rounds:[r1,r2]}
+ }
+ throw Error('Reference trains not found (800Hz='+trains800.length+', 1300Hz='+trains1300.length+'). 未识别到完整两轮参考音。')
+}
+
+pick.onchange=async()=>{
+ const f=pick.files[0];if(!f)return
+ title.textContent='Analyzing…';detail.textContent=''
+ try{
+  const targets=parseOrder(order.value)
+  const minDur=targets&&targets.length===1?10:15
+  const maxDur=240
+  const ctx=new OfflineAudioContext(2,1,16000), buf=await ctx.decodeAudioData(await f.arrayBuffer())
+  if(buf.duration>maxDur||buf.duration<minDur)throw Error('请选择 '+minDur+'–'+maxDur+' 秒内的完整录音。')
+  const chs=[]
+  for(let c=0;c<buf.numberOfChannels;c++)chs.push(buf.getChannelData(c))
+  const res=analyze(chs,targets)
+  const rs=res.rounds
+  title.textContent=rs.length===2?'Δ = '+(rs[0].m-rs[1].m)+' ms　/　expected '+(rs[0].target-rs[1].target)+' ms':rs.length+' 段 · relative only / 仅相对测量'
+  detail.textContent='Mode / 检测模式   '+res.mode+'\n\n'+rs.map(r=>r.target+' ms  ·  '+r.pairs.length+'/5 pairs\nGaps / 间隔 (ms)   '+r.pairs.join(', ')+'\nMedian / 中位数   '+r.m+' ms\nMAD / 绝对偏差中位数   '+r.mad+' ms\nGap − target / 相对余量   '+(r.m-r.target)+' ms').join('\n\n')+'\n\nRelative only / 仅相对测量'+(rs.some(r=>r.mad>10||r.pairs.length<5)?' · Missing/unstable clicks, please repeat / 请复测':'')
+ }catch(e){title.textContent='No result / 无有效结果';detail.textContent=e.message}
+}
+</script></html>
