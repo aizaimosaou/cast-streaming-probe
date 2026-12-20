@@ -1,10 +1,22 @@
 # Cast Streaming Probe (HomeMaxProbe) · v0.2.0-rc4
 
-[Download latest pre-release](https://github.com/aizaimosaou/cast-streaming-probe/releases). Software loopback verified; acoustic analyzer (`Analyze.html` v2) calibrated on a physical speaker (Phicomm R1) in a real room. Physical Google Home Max acoustic timing is still pending.
+[Download latest pre-release](https://github.com/aizaimosaou/cast-streaming-probe/releases). Software loopback verified; acoustic analyzer (`Analyze.html` v2) calibrated on a physical speaker (Phicomm R1) in a real room.
 
 Experimental audio-only Cast Streaming sender for checking a speaker you own. In default tone mode, the probe asks for a target playout delay and records what the receiver reports over RTCP. In `-clicks` mode, it pairs local PC reference clicks (1300 Hz) with Cast speaker clicks (2000 Hz) across 400 ms and 100 ms rounds so a single phone recording can be analyzed locally in `Analyze.html` to check whether the speaker tracks the requested 300 ms change (`Δ ≈ 300 ms`).
 
 This is an independent pure-Go implementation with zero third-party Go modules (`CGO_ENABLED=0`). Prebuilt standalone binaries are provided for Windows x64, Linux x64, and macOS (arm64 / x64). It uses neither a browser nor a Web Audio receiver. Review the source and build it yourself if you prefer.
+
+## Home Max measurements (P19–P21, December 2026)
+
+Two Google Home Max speakers were tested individually using native audio-only Cast Streaming and pre-encoded Opus. Playback timing followed changes in the requested delay down to 20 ms. **At a 20 ms target, the estimated acoustic delays were 88.56 ms and 85.49 ms** in the two speakers' initial P21 runs with 20 ms frames.
+
+Across 14 single-speaker segments, we subtracted the requested delay from each segment's median acoustic estimate. The median difference was **66.22 ms**. The Mac reference output and microphone distances were not independently calibrated. The cause of the difference is still open, and live Windows capture-to-speaker latency remains unmeasured.
+
+[Research code, methods and sanitized logs](https://github.com/aizaimosaou/cast-streaming-probe/tree/research/home-max-p19-p21/research/home-max) · [P21 measurements by segment](https://github.com/aizaimosaou/cast-streaming-probe/blob/research/home-max-p19-p21/research/home-max/p21/data/segments.csv)
+
+**What experiment would distinguish a sender or reference timing error from buffering inside the receiver?** We welcome code reviews and independent measurements in [Discussion #7410](https://github.com/music-assistant/support/discussions/7410#discussioncomment-20562048).
+
+The experimental tools are on the research branch. The instructions below cover the rc4 probe on `main`.
 
 ## Relative acoustic timing check (`-clicks` + `Analyze.html`)
 
@@ -24,7 +36,7 @@ Use this mode to verify whether a Cast speaker tracks a 300 ms target change (40
 - **Speaker owners** can start with the Windows steps below. Double-click for the guided check. Any command-line argument selects non-interactive mode.
 - **Developers** can build this same program from source and compare [no SR, initial SR and periodic SR](docs/measurement.md). See [observations and seven reports](examples/results.md), [clock mapping](docs/clock-synchronization.md), [protocol and fixture](docs/protocol.md) and [OwnTone integration notes](docs/owntone-integration.md).
 
-On an Open Screen software receiver at 100 ms, the initial SR alone was enough to complete a 12-second run. With SRs off, the receiver logged packet drops before the first SR. We have no hardware timing measurements.
+On an Open Screen software receiver at 100 ms, the initial SR alone was enough to complete a 12-second run. With SRs off, the receiver logged packet drops before the first SR.
 
 ## First run
 
@@ -103,7 +115,7 @@ Cast uses a temporary TLS certificate. The probe uses Cast DeviceAuth instead of
 
 Protocol reference and embedded public roots: [Open Screen dd57df50](https://chromium.googlesource.com/openscreen/+/dd57df508f463f65df35ee297564707969e1e789/cast/common/certificate/) (cast_root_ca_cert_der-inc.h and eureka_root_ca_der-inc.h). See LICENSE.OpenScreen and LICENSE.Go for third-party notices. This project is not affiliated with Google.
 
-Verified against an Open Screen software receiver. Physical Home Max compatibility, firmware-specific behavior and acoustic latency remain unverified.
+The probe has been tested with an Open Screen software receiver and physical Home Max speakers. Results may vary across firmware versions.
 
 
 
