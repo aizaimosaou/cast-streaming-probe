@@ -1,0 +1,65 @@
+package main
+/*
+extern void *opus_encoder_create(int,int,int,int*);
+extern int opus_encode(void*,const short*,int,unsigned char*,int);
+extern void opus_encoder_destroy(void*);
+*/
+import "C"
+import ("os";"math";"unsafe")
+var experiment = os.Getenv("LAB27")
+var compress = experiment=="continuous" || experiment=="mapped" || experiment=="both"
+func boundary(i int) int {
+ if !compress || i<=500 {return i*480}
+ if i>=797{return (i+3)*480}
+ return 240000+((i-500)*48000+98)/99
+}
+func packet27(enc unsafe.Pointer,i int) []byte {
+ var frame [960]int16
+ a,b:=boundary(i),boundary(i+1)
+ first:=a
+ if i>=500 && i<=797 {
+  var samples [975]float64
+  for j:=a-485;j<b;j++ {samples[j-a+485]=sample27(j)}
+  if i<797 {
+   best:=1e50
+   for k:=a;k>=a-480;k-- {
+    score:=0.0
+    for j:=0;j<240;j+=3 {
+     d:=samples[prev+480+j-a+485]-samples[k+j-a+485]
+     score+=d*d
+    }
+    if score<best {best=score;first=k}
+   }
+  }
+ }
+ for j:=0;j<480;j++ {
+  if first+j>=b || (j<240 && prev+480+j>=b){panic("future")}
+  x:=sample27(first+j)
+  if j<240 && first!=prev+480 {
+   w:=0.5-0.5*math.Cos(math.Pi*float64(j)/239)
+   x=x*w+(1-w)*sample27(prev+480+j)
+  }
+  frame[2*j]=int16(x*32767);frame[2*j+1]=frame[2*j]
+ }
+ prev=first
+ out:=make([]byte,1275)
+ n:=C.opus_encode(enc,(*C.short)(unsafe.Pointer(&frame[0])),480,(*C.uchar)(&out[0]),1275)
+ if n<=0 {panic("opus encode")}
+ return out[:n]
+}
+func init27()(unsafe.Pointer,func()){
+ var err C.int
+ enc:=C.opus_encoder_create(48000,2,2051,&err)
+ if err!=0 {panic("opus init")}
+ return enc,func(){C.opus_encoder_destroy(enc)}
+}
+
+func sample27(idx int) float64 {
+ if idx<48000 {return 0}
+ t:=float64(idx)/48000
+ x:=0.035*math.Sin(2*math.Pi*330*t)+0.02*math.Sin(2*math.Pi*550*t)
+ if k:=idx%24000;idx>=72000 && k<480 {x+=0.09*(1-math.Cos(2*math.Pi*float64(k)/479))*math.Sin(2*math.Pi*2000*t)}
+ return x
+}
+
+var prev=-480

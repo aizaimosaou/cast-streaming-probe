@@ -1,10 +1,16 @@
-# Google Home Max acoustic timing • P19–P21
+# Google Home Max acoustic timing
+
+[Latest measurements and reproduction guide](RESULTS.md) · [P26 session table](p26/sessions.csv) · [Replay script](replay.py)
+
+Across two 240 s runs with the same planned stalls, the median acoustic estimate was 71.53 ms without recovery and 41.68 ms with recovery using known silence. A separate continuous-content run stayed at 70.49 ms. All three use an uncalibrated local reference. P27 is software-only.
+
+## Earlier evidence (P19–P21)
 
 [Discussion #7410](https://github.com/orgs/music-assistant/discussions/7410) · [P19 repeat and reversal](p19/data/relative.csv) · [P20 fallback](p20/data/relative.csv) · [P21 segment estimates](p21/data/segments.csv) · [P21 marker pairs](p21/data/acoustic.json)
 
 **What accounts for the extra ~66 ms?** Two Home Max speakers were tested individually using native audio-only Cast Streaming (`85CDB22F`) and pre-encoded Opus. Acoustic timing followed changes in the target down to 20 ms. In P21 the median of 14 single-speaker segment residuals was **66.22 ms** (range 61.59–73.59 ms). This estimate includes reference and timing uncertainty. It cannot identify a specific queue, DSP delay, or live Windows capture-to-sound latency.
 
-The repository root still contains the rc4 probe. Each folder here contains the experimental sender in `src/` and its own data. These are research snapshots for code review. No device access is needed to reproduce the statistics below.
+The repository root still contains the rc4 probe. Each of the P19–P21 folders contains the experimental sender in `src/` and its own data. These are research snapshots for code review. No device access is needed to reproduce the statistics below.
 
 ## P19 • Does the result depend on order?
 
