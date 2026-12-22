@@ -6,7 +6,11 @@ Experimental audio-only Cast Streaming sender for checking a speaker you own. In
 
 This is an independent pure-Go implementation with zero third-party Go modules (`CGO_ENABLED=0`). Prebuilt standalone binaries are provided for Windows x64, Linux x64, and macOS (arm64 / x64). It uses neither a browser nor a Web Audio receiver. Review the source and build it yourself if you prefer.
 
-## Home Max measurements (P19–P21, December 2026)
+## Home Max measurements (December 2026)
+
+[Latest research and reproducible data](https://github.com/aizaimosaou/cast-streaming-probe/blob/0d86f70cb322eb6147a9ecf1d4c11f0d65963a1b/research/home-max/RESULTS.md) · P22 and P24–P26 relative acoustic measurements with pre-encoded audio, plus P27 software simulations.
+
+### Earlier P19–P21 results
 
 Two Google Home Max speakers were tested individually using native audio-only Cast Streaming and pre-encoded Opus. Playback timing followed changes in the requested delay down to 20 ms. **At a 20 ms target, the estimated acoustic delays were 88.56 ms and 85.49 ms** in the two speakers' initial P21 runs with 20 ms frames.
 
