@@ -1,8 +1,12 @@
 # Google Home Max acoustic timing
 
+[P27-R1 on a physical Home Max](p27-r1/README.md) · [Sessions](p27-r1/sessions.csv) · [Replay](p27-r1/replay.py)
+
+Six continuous-tone runs advanced the acoustic markers by a median 10.01 ms after 10 ms of compression. In four other runs a mid-session SR offset produced no comparable acoustic shift. All estimates use an uncalibrated local reference.
+
 [Latest measurements and reproduction guide](RESULTS.md) · [P26 session table](p26/sessions.csv) · [Replay script](replay.py)
 
-Across two 240 s runs with the same planned stalls, the median acoustic estimate was 71.53 ms without recovery and 41.68 ms with recovery using known silence. A separate continuous-content run stayed at 70.49 ms. All three use an uncalibrated local reference. P27 is software-only.
+Across two 240 s runs with the same planned stalls, the median acoustic estimate was 71.53 ms without recovery and 41.68 ms with recovery using known silence. A separate continuous-content run stayed at 70.49 ms. All three use an uncalibrated local reference.
 
 ## Earlier evidence (P19–P21)
 

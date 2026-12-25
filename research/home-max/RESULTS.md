@@ -1,5 +1,9 @@
 # Home Max timing experiments after P21
 
+[P27-R1 on a physical Home Max](p27-r1/README.md) · [Sessions](p27-r1/sessions.csv) · [Replay](p27-r1/replay.py)
+
+Six continuous-tone runs advanced the acoustic markers by a median 10.01 ms after 10 ms of compression. In four other runs a mid-session SR offset produced no comparable acoustic shift. All estimates use an uncalibrated local reference.
+
 [Community report](https://github.com/music-assistant/support/discussions/7410#discussioncomment-20631044) · [Session settings](p26/sessions.csv) · [Recovery decisions](p26/control.csv)
 
 **Can we keep the lower delay after a stall?** In P26, skipping known silence reduced the measured gap by almost exactly the skipped duration. With continuous content, the controller had no such opportunity. Stable sub-60 ms live Windows playback remains unverified.
@@ -44,10 +48,10 @@ Both long runs had 54 ms stalls at 4.25, 73.25 and 154.25 s. The active run only
 
 Receiver event gaps of about 55–59 ms recur near 58.5, 118.5, 178.6 and 238.6 s in long_auto despite regular sender spacing. The cause remains open. The controller's mean absolute prediction error was 1.08 ms in blind but 13.29 ms with both SR offset and pre-roll at 20 ms. Its estimate does not generalize across all mappings.
 
-## P27 software only
+## P27 software simulation (before P27-R1)
 
 [Run ledger](p27/runs.csv) · [Timing traces](p27/frames.csv.gz) · [Tone check](p27/tone.txt)
 
-The replay models a FIFO starting at the seventh decoded frame with ten initial phases, consuming one frame every 10 ms. It compares median offsets in frame ranges [450,500) and [850,1150). Compressing 300 frames into 297 moves the source timeline by 30 ms by construction. A simulated reduction demonstrates consistency with this model. It provides no evidence yet of Home Max acoustic recovery or acceptable audio quality on continuous material.
+The replay models a FIFO starting at the seventh decoded frame with ten initial phases, consuming one frame every 10 ms. It compares median offsets in frame ranges [450,500) and [850,1150). Compressing 300 frames into 297 moves the source timeline by 30 ms by construction. A simulated reduction demonstrates consistency with this model. The separate [P27-R1 hardware study](p27-r1/) measures acoustic timing. Perceptual quality remains untested.
 
 The ledger retains failed attempts separately. Three software drain timeouts ended at 17, 1,057 and 1,175 decoded frames. Two follow-up runs near sequence wrap and four traced runs completed. The cause of the interruptions remains unresolved.
