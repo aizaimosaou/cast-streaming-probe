@@ -8,7 +8,7 @@ This is an independent pure-Go implementation with zero third-party Go modules (
 
 ## Home Max measurements (December 2026)
 
-[Latest research and reproducible data](https://github.com/aizaimosaou/cast-streaming-probe/blob/0d86f70cb322eb6147a9ecf1d4c11f0d65963a1b/research/home-max/RESULTS.md) · P22 and P24–P26 relative acoustic measurements with pre-encoded audio, plus P27 software simulations.
+[Latest research and reproducible data](https://github.com/aizaimosaou/cast-streaming-probe/blob/6345e4fa351ba092b0322b380ce4670d349b16af/research/home-max/RESULTS.md) · P22 and P24–P26 measurements, P27 simulations and [P27-R1 Home Max hardware data and source](https://github.com/aizaimosaou/cast-streaming-probe/tree/6345e4fa351ba092b0322b380ce4670d349b16af/research/home-max/p27-r1) with pre-encoded audio.
 
 ### Earlier P19–P21 results
 
