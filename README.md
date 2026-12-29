@@ -8,7 +8,9 @@ This is an independent pure-Go implementation with zero third-party Go modules (
 
 ## Home Max measurements (December 2026)
 
-[Latest research and reproducible data](https://github.com/aizaimosaou/cast-streaming-probe/blob/6345e4fa351ba092b0322b380ce4670d349b16af/research/home-max/RESULTS.md) · P22 and P24–P26 measurements, P27 simulations and [P27-R1 Home Max hardware data and source](https://github.com/aizaimosaou/cast-streaming-probe/tree/6345e4fa351ba092b0322b380ce4670d349b16af/research/home-max/p27-r1) with pre-encoded audio.
+[P28–P32-F: timing data and offline replay](https://github.com/aizaimosaou/cast-streaming-probe/tree/732b86d83e46a8cc8752ea4bdff6109eb3170d84/research/home-max/p28-p32f) · Single-speaker measurements, queue-depth experiments and simulated recovery. Absolute sub-60 ms playback remains unverified.
+
+[P22–P27-R1 research and reproducible data](https://github.com/aizaimosaou/cast-streaming-probe/blob/6345e4fa351ba092b0322b380ce4670d349b16af/research/home-max/RESULTS.md) · P22 and P24–P26 measurements, P27 simulations and [P27-R1 Home Max hardware data and source](https://github.com/aizaimosaou/cast-streaming-probe/tree/6345e4fa351ba092b0322b380ce4670d349b16af/research/home-max/p27-r1) with pre-encoded audio.
 
 ### Earlier P19–P21 results
 
