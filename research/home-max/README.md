@@ -1,5 +1,7 @@
 # Google Home Max acoustic timing
 
+[P28-P32-F: hardware measurements, queue experiments and offline replay](p28-p32f/README.md) | [Data guide](p28-p32f/DATA.md)
+
 [P27-R1 on a physical Home Max](p27-r1/README.md) · [Sessions](p27-r1/sessions.csv) · [Replay](p27-r1/replay.py)
 
 Six continuous-tone runs advanced the acoustic markers by a median 10.01 ms after 10 ms of compression. In four other runs a mid-session SR offset produced no comparable acoustic shift. All estimates use an uncalibrated local reference.
