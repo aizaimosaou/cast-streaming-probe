@@ -1,5 +1,7 @@
 # Google Home Max acoustic timing
 
+[P35-C field data and P35-D timing analysis](p35c/)
+
 [P32-G through P35-B · Single-speaker interruption tests and software controls](p32g-p35b/)
 
 [P28-P32-F: hardware measurements, queue experiments and offline replay](p28-p32f/README.md) | [Data guide](p28-p32f/DATA.md)

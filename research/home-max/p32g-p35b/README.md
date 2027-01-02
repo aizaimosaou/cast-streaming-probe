@@ -1,6 +1,6 @@
 # When a Cast interruption changes the sound
 
-**Status · 2027-01-02.** We are waiting for the P35-C field data package from the speaker owner. The latest hardware measurements here are from P34-R2a. P35-A and P35-B are software experiments. Raw recording archives are being held for a later update.
+**Update · 2027-01-02.** [P35-C field data and P35-D analysis](../p35c/) now follow these P34 measurements and P35-A/B software controls.
 
 **One Home Max, two recordings, nine connections.** In the five-minute P34 run, relative acoustic delay rose by about 21 ms. In a separate unplanned interruption, new frames appeared before a group of older frames and the sound stayed about 667 ms further behind until the short run ended. These observations cannot establish a physical 60 ms threshold or identify which packet copies arrived.
 
