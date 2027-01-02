@@ -1,6 +1,6 @@
 # Cast Streaming Probe (HomeMaxProbe) · v0.2.0-rc4
 
-[Download latest pre-release](https://github.com/aizaimosaou/cast-streaming-probe/releases). Software loopback verified; acoustic analyzer (`Analyze.html` v2) calibrated on a physical speaker (Phicomm R1) in a real room. Physical Google Home Max acoustic timing is still pending.
+[Download latest pre-release](https://github.com/aizaimosaou/cast-streaming-probe/releases). Software loopback verified; acoustic analyzer (`Analyze.html` v2) calibrated on a physical speaker (Phicomm R1) in a real room. For physical Home Max measurements, see the [research index](research/home-max/). We are awaiting the P35-C field data.
 
 Experimental audio-only Cast Streaming sender for checking a speaker you own. In default tone mode, the probe asks for a target playout delay and records what the receiver reports over RTCP. In `-clicks` mode, it pairs local PC reference clicks (1300 Hz) with Cast speaker clicks (2000 Hz) across 400 ms and 100 ms rounds so a single phone recording can be analyzed locally in `Analyze.html` to check whether the speaker tracks the requested 300 ms change (`Δ ≈ 300 ms`).
 
