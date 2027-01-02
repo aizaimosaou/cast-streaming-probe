@@ -6,7 +6,9 @@ Experimental audio-only Cast Streaming sender for checking a speaker you own. In
 
 This is an independent pure-Go implementation with zero third-party Go modules (`CGO_ENABLED=0`). Prebuilt standalone binaries are provided for Windows x64, Linux x64, and macOS (arm64 / x64). It uses neither a browser nor a Web Audio receiver. Review the source and build it yourself if you prefer.
 
-## Home Max measurements (December 2026)
+## Home Max measurements (December 2026 – January 2027)
+
+[P32-G–P35-B · Home Max interruptions and recovery](https://github.com/aizaimosaou/cast-streaming-probe/tree/3fb18af1b6ec51291c98102fbb25eb5e3815d379/research/home-max/p32g-p35b) · Relative acoustic measurements, event traces and software controls with offline replay.
 
 [P28–P32-F: timing data and offline replay](https://github.com/aizaimosaou/cast-streaming-probe/tree/732b86d83e46a8cc8752ea4bdff6109eb3170d84/research/home-max/p28-p32f) · Single-speaker measurements, queue-depth experiments and simulated recovery. Absolute sub-60 ms playback remains unverified.
 
