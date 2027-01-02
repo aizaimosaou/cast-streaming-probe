@@ -8,7 +8,7 @@ This is an independent pure-Go implementation with zero third-party Go modules (
 
 ## Home Max measurements (December 2026 – January 2027)
 
-[P32-G–P35-B · Home Max interruptions and recovery](https://github.com/aizaimosaou/cast-streaming-probe/tree/3fb18af1b6ec51291c98102fbb25eb5e3815d379/research/home-max/p32g-p35b) · Relative acoustic measurements, event traces and software controls with offline replay.
+[P32-G–P35-B · Home Max interruptions and recovery](https://github.com/aizaimosaou/cast-streaming-probe/tree/08c29ce365e456d0d4f346766810c9a76097512e/research/home-max/p32g-p35b) · Relative acoustic measurements, event traces and software controls with offline replay. **We are waiting for the P35-C field data package.**
 
 [P28–P32-F: timing data and offline replay](https://github.com/aizaimosaou/cast-streaming-probe/tree/732b86d83e46a8cc8752ea4bdff6109eb3170d84/research/home-max/p28-p32f) · Single-speaker measurements, queue-depth experiments and simulated recovery. Absolute sub-60 ms playback remains unverified.
 
